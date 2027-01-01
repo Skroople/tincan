@@ -1,19 +1,20 @@
-import { Headphones, HeadphoneOff, Mic, MicOff, MonitorUp, Phone, PhoneOff, Settings as Gear, Video } from 'lucide-react'
-import { useEffect, useState, useSyncExternalStore, type DragEvent, type ReactNode } from 'react'
+import { Headphones, HeadphoneOff, Mic, MicOff, MonitorUp, Phone, PhoneOff, Settings as Gear, Video, Volume2 } from 'lucide-react'
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore, type DragEvent, type ReactNode } from 'react'
 import type { PlatformInfo, Settings, UpdateState } from '../../../../shared/app'
 import { encodeInvite } from '../lib/crypto'
 import type { Session, SessionState } from '../lib/session'
 import { Composer } from './Composer'
-import { Line } from './Line'
 import { Messages } from './Messages'
+import { morph } from './motion'
+import { People, Person, Picture, colours } from './Room'
 import { ScreenPicker } from './ScreenPicker'
 import { SettingsPanel } from './SettingsPanel'
-import { Stage } from './Stage'
+import { Frame } from './Start'
 import { Transfers } from './Transfers'
 
 interface Props {
-  session: Session; name: string; settings: Settings; platform: PlatformInfo; keyProblem: string | null
-  onSettings(part: Partial<Settings>): void; onRename(name: string): void; onLeave(): Promise<void>
+  session: Session; settings: Settings; platform: PlatformInfo; keyProblem: string | null
+  onSettings(part: Partial<Settings>): void; onLeave(): Promise<void>
 }
 
 export function Conversation(props: Props) {
@@ -23,7 +24,11 @@ export function Conversation(props: Props) {
   const [update, setUpdate] = useState<UpdateState>({ state: 'none' })
   const [dropping, setDropping] = useState(false)
   const them = session.theirName ?? 'Them'
+  const inCall = state.phase !== 'idle' && state.phase !== 'ringing'
+  const wanted = !inCall ? 'chat' : state.peer.screen ? 'screen' : 'call'
+  const [layout, setLayout] = useState(wanted)
 
+  useLayoutEffect(() => { if (wanted !== layout) morph(() => setLayout(wanted)) }, [wanted])
   useEffect(() => window.tincan.onUpdate(setUpdate), [])
   useEffect(() => window.tincan.onHotkey(({ name, down }) => {
     if (session.state.phase === 'idle') return
@@ -33,13 +38,11 @@ export function Conversation(props: Props) {
 
   if (state.replaced) {
     return (
-      <main className="start">
-        <section>
-          <h1>Open on another device</h1>
-          <p>You joined this conversation again somewhere else, so this device was signed out.</p>
-          <div className="row"><button onClick={props.onLeave}>Use an invite code here</button></div>
-        </section>
-      </main>
+      <Frame you={settings.name} youHue={session.myHue} them={them} themHue={session.theirHue}>
+        <h1>Open on another device</h1>
+        <p>You joined this conversation again somewhere else, so this device was signed out.</p>
+        <div className="row"><button className="main" onClick={props.onLeave}>Use an invite code here</button></div>
+      </Frame>
     )
   }
 
@@ -49,40 +52,54 @@ export function Conversation(props: Props) {
     setDropping(e.type === 'dragover')
     if (e.type === 'drop') for (const file of e.dataTransfer.files) void session.sendFile(file)
   }
-  const inCall = state.phase !== 'idle' && state.phase !== 'ringing'
-  const showing = inCall && (state.peer.screen || state.peer.camera || state.camera || state.screen)
+  const { voice, peer, stats } = state
+  const waitingForKey = inCall && voice.pushToTalk && !voice.held && !voice.muted && !voice.deafened
+  const yourNote = !state.connected ? 'Connecting' : waitingForKey ? `Hold ${settings.hotkeys.talk?.label ?? 'your key'} to talk` : inCall ? '' : 'You'
+  const theirNote = { ringing: 'Calling you', calling: 'Calling', connecting: 'Connecting', reconnecting: 'Reconnecting' }[state.phase as string]
+    ?? (inCall || !state.connected ? '' : state.online ? 'Online' : session.theirName ? 'Offline' : 'Not joined yet')
 
   return (
-    <div className="app" data-stage={!!showing} data-dropping={dropping} onDragOver={drag} onDragLeave={drag} onDrop={drag}>
-      <header>
-        <Person name={props.name} side="you" muted={inCall && (state.voice.muted || state.voice.deafened)} deafened={inCall && state.voice.deafened}
-          note={state.connected ? '' : 'Connecting'} />
-        <Line mode={state.phase === 'active' ? 'taut' : state.phase === 'idle' ? 'slack' : 'ringing'} levels={session.levels} />
-        <Person name={them} side="them" muted={state.peer.muted} deafened={state.peer.deafened}
-          note={state.online || !state.connected ? '' : session.theirName ? 'Offline' : 'Not joined yet'} />
-        <Controls session={session} state={state} inCall={inCall} them={them}
-          onScreen={() => (state.screen ? void session.stopScreen() : setOpen('screen'))} onSettings={() => setOpen('settings')} />
-      </header>
+    <div className="app" data-layout={layout} style={colours(session.myHue, session.theirHue)} onDragOver={drag} onDragLeave={drag} onDrop={drag}>
+      <section className="room" aria-label="Call">
+        {layout === 'screen' && peer.screen && (
+          <div className="tile stage">
+            <Picture stream={session.remote.screen} whole />
+            <div className="caption">{them}'s screen <span className="note">{stats?.width ? `${stats.width} × ${stats.height}, ${stats.fps} fps` : 'Loading'}</span></div>
+            <label className="shared-volume over"><Volume2 size={18} aria-hidden="true" /><span className="hidden">Volume of shared sound</span>
+              <input type="range" min={0} max={4} step={0.05} value={settings.sharedVolume} title={`Shared sound ${Math.round(settings.sharedVolume * 100)}%`}
+                onChange={(e) => props.onSettings({ sharedVolume: Number(e.target.value) })} />
+            </label>
+          </div>
+        )}
+        <People levels={inCall ? session.levels : undefined} ringing={state.phase === 'ringing' || state.phase === 'calling'}>
+          <Person side="you" name={settings.name} note={yourNote} camera={state.camera} sharing={!!state.screen}
+            muted={inCall && (voice.muted || voice.deafened)} deafened={inCall && voice.deafened} />
+          <Person side="them" name={them} note={theirNote} camera={inCall && peer.camera ? session.remote.camera : null} sharing={inCall && peer.screen}
+            muted={peer.muted} deafened={peer.deafened} />
+        </People>
+        {state.phase === 'ringing' ? (
+          <div className="controls" role="alertdialog" aria-label={`${them} is calling`}>
+            <button className="main answer" autoFocus onClick={() => session.acceptCall()}><Phone size={18} />Answer</button>
+            <button onClick={() => session.declineCall()}>Decline</button>
+          </div>
+        ) : (
+          <Controls session={session} state={state} inCall={inCall} them={them}
+            onScreen={() => (state.screen ? void session.stopScreen() : setOpen('screen'))} onSettings={() => setOpen('settings')} />
+        )}
+      </section>
 
-      {state.phase === 'ringing' && (
-        <Banner tone="call" text={`${them} is calling`}>
-          <button className="main" autoFocus onClick={() => session.acceptCall()}>Answer</button>
-          <button onClick={() => session.declineCall()}>Decline</button>
-        </Banner>
-      )}
-      {state.notice && <Banner text={state.notice}><button className="quiet" onClick={() => session.notice(null)}>Dismiss</button></Banner>}
-      {update.state === 'ready' && (
-        <Banner text={`Version ${update.version} is ready.`}><button onClick={() => window.tincan.installUpdate()}>Restart to update</button></Banner>
-      )}
-      {update.state === 'download' && (
-        <Banner text={`Version ${update.version} is out.`}><a href={update.url} target="_blank" rel="noreferrer">Open the download page</a></Banner>
-      )}
-
-      {showing && <Stage session={session} state={state} them={them} sharedVolume={settings.sharedVolume} onSharedVolume={(sharedVolume) => props.onSettings({ sharedVolume })} />}
-      <section className="chat" aria-label={`Conversation with ${them}`}>
-        <Messages session={session} state={state} name={props.name} them={them} />
+      <section className="chat" data-dropping={dropping} aria-label={`Conversation with ${them}`}>
+        {state.notice && <Banner text={state.notice}><button className="quiet" onClick={() => session.notice(null)}>Dismiss</button></Banner>}
+        {update.state === 'ready' && (
+          <Banner text={`Version ${update.version} is ready.`}><button onClick={() => window.tincan.installUpdate()}>Restart to update</button></Banner>
+        )}
+        {update.state === 'download' && (
+          <Banner text={`Version ${update.version} is out.`}><a href={update.url} target="_blank" rel="noreferrer">Open the download page</a></Banner>
+        )}
+        <Messages session={session} state={state} name={settings.name} them={them} />
         <Transfers session={session} state={state} them={them} />
         <Composer session={session} state={state} them={them} />
+        {dropping && <div className="drop">Drop to send to {them}</div>}
       </section>
 
       {open === 'screen' && (
@@ -90,25 +107,15 @@ export function Conversation(props: Props) {
           onShare={(id, screen) => { setOpen(null); props.onSettings({ screen }); void session.shareScreen(id, screen) }} />
       )}
       {open === 'settings' && (
-        <SettingsPanel {...props} onClose={() => setOpen(null)}
+        <SettingsPanel {...props} hue={session.myHue} onClose={() => setOpen(null)}
           invite={async () => { const a = await window.tincan.loadAccount(); return a ? encodeInvite(a) : '' }} />
       )}
     </div>
   )
 }
 
-function Person({ name, side, muted, deafened, note }: { name: string; side: 'you' | 'them'; muted: boolean; deafened: boolean; note: string }) {
-  return (
-    <div className={`person ${side}`}>
-      <strong title={name}>{name}</strong>
-      {deafened ? <HeadphoneOff size={15} aria-label="Deafened" /> : muted ? <MicOff size={15} aria-label="Muted" /> : null}
-      {note && <span className="note">{note}</span>}
-    </div>
-  )
-}
-
-function Banner({ text, tone, children }: { text: string; tone?: 'call'; children: ReactNode }) {
-  return <div className="banner" data-tone={tone} role={tone ? 'alertdialog' : 'status'}><span>{text}</span>{children}</div>
+function Banner({ text, children }: { text: string; children: ReactNode }) {
+  return <div className="banner" role="status"><span>{text}</span>{children}</div>
 }
 
 function Controls({ session, state, inCall, them, onScreen, onSettings }: {
@@ -117,7 +124,7 @@ function Controls({ session, state, inCall, them, onScreen, onSettings }: {
   const { voice } = state
   const muted = voice.muted || voice.deafened
   return (
-    <nav aria-label="Call">
+    <nav className="controls" aria-label="Call controls">
       {inCall ? (
         <>
           <Control label={muted ? 'Unmute' : 'Mute'} off={muted} onClick={() => session.act({ a: 'toggle-mute' })}>{muted ? <MicOff /> : <Mic />}</Control>
@@ -152,15 +159,13 @@ function CallNote({ state }: { state: SessionState }) {
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
   }, [])
-  const text = { calling: 'Calling', connecting: 'Connecting', reconnecting: 'Reconnecting' }[state.phase as string]
-  if (text) return <span className="note">{text}</span>
+  if (state.phase !== 'active') return null
   const seconds = Math.max(0, Math.floor((now - (state.startedAt ?? now)) / 1000))
   const time = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
   const clock = (time[0] ? time : time.slice(1)).map((n, i) => (i ? String(n).padStart(2, '0') : n)).join(':')
-  const talk = state.voice.pushToTalk && !state.voice.held && !state.voice.muted && !state.voice.deafened
   return (
     <span className="note" title={state.stats ? `${state.stats.relayed ? 'Relayed' : 'Direct'} connection${state.stats.ping === null ? '' : `, ${state.stats.ping} ms`}` : undefined}>
-      {clock}{talk && ', hold your key to talk'}
+      {clock}
     </span>
   )
 }

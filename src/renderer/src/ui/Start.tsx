@@ -1,23 +1,44 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
-import type { Account } from '../../../../shared/app'
+import type { Account, Settings } from '../../../../shared/app'
 import type { MemberId } from '../../../../shared/protocol'
 import { decodeInvite, encodeInvite, type Invite } from '../lib/crypto'
 import { createConversation, joinConversation } from '../lib/join'
+import { ColourPicker } from './ColourPicker'
 import { CopyCode } from './CopyCode'
-import { Line } from './Line'
+import { morph } from './motion'
+import { People, Person, colours } from './Room'
 
-interface Props { name: string; onName(name: string): void; onEnter(account: Account): Promise<void> }
+interface Props { name: string; hue: number | null; onProfile(part: Partial<Settings>): void; onEnter(account: Account): Promise<void> }
 type Step =
   | { at: 'name' } | { at: 'choose' } | { at: 'join' } | { at: 'create' }
   | { at: 'who'; invite: Invite; people: { id: MemberId; name: string }[] }
   | { at: 'invite'; code: string; account: Account }
 
-export function Start({ name, onName, onEnter }: Props) {
+/** The same two tiles as the conversation, beside whatever there is to do first. */
+export function Frame({ you, youHue, them, themHue, themNote, children }: {
+  you: string; youHue: number | null; them: string; themHue: number; themNote?: string; children: ReactNode
+}) {
+  return (
+    <main className="app start" data-layout="chat" style={colours(youHue, themHue)}>
+      <section className="room" aria-hidden="true">
+        <People>
+          <Person side="you" name={you || 'You'} note={you && 'You'} />
+          <Person side="them" name={them} note={themNote} />
+        </People>
+      </section>
+      <section className="form"><div className="step">{children}</div></section>
+    </main>
+  )
+}
+
+export function Start({ name, hue, onProfile, onEnter }: Props) {
   const [step, setStep] = useState<Step>({ at: name ? 'choose' : 'name' })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [typed, setTyped] = useState(name)
+  const [shade, setShade] = useState(hue)
 
-  const go = (next: Step) => { setError(''); setStep(next) }
+  const go = (next: Step) => { morph(() => { setError(''); setStep(next) }) }
   const submit = (run: (fields: Record<string, string>) => Promise<string | void> | string | void) => async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const fields = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>
@@ -42,12 +63,13 @@ export function Start({ name, onName, onEnter }: Props) {
     content = (
       <form onSubmit={submit(({ name }) => {
         if (!name.trim()) return 'Type a name first.'
-        onName(name.trim())
+        onProfile({ name: name.trim(), hue: shade })
         go({ at: 'choose' })
       })}>
         <h1>What should they call you?</h1>
         <p>Just a name. There is no account, and you can change it later.</p>
-        <label>Your name<input name="name" defaultValue={name} maxLength={32} autoFocus autoComplete="off" /></label>
+        <label>Your name<input name="name" value={typed} onChange={(e) => setTyped(e.target.value)} maxLength={32} autoFocus autoComplete="off" /></label>
+        <ColourPicker hue={shade ?? 150} onPreview={setShade} onPick={setShade} />
         {problem}
         <div className="row"><button className="main">Continue</button></div>
       </form>
@@ -55,12 +77,12 @@ export function Start({ name, onName, onEnter }: Props) {
   } else if (step.at === 'choose') {
     content = (
       <div>
-        <h1>Hi {name}. Who has the other can?</h1>
+        <h1>Hi {name}. Do you have a code?</h1>
         <p>One of you starts the conversation and sends the other an invite code.</p>
         <div className="row">
           <button className="main" onClick={() => go({ at: 'join' })}>I have a code</button>
           <button onClick={() => go({ at: 'create' })}>Start a conversation</button>
-          <button className="quiet" onClick={() => go({ at: 'name' })}>Change name</button>
+          <button className="quiet" onClick={() => go({ at: 'name' })}>Change name or colour</button>
         </div>
       </div>
     )
@@ -123,10 +145,5 @@ export function Start({ name, onName, onEnter }: Props) {
     )
   }
 
-  return (
-    <main className="start">
-      <Line mode={step.at === 'invite' ? 'taut' : 'slack'} />
-      <section key={step.at}>{content}</section>
-    </main>
-  )
+  return <Frame you={typed.trim()} youHue={shade} them="Them" themHue={250} themNote="Not joined yet">{content}</Frame>
 }

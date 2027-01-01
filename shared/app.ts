@@ -16,6 +16,8 @@ export type HotkeyEvent = { name: HotkeyName; down: boolean }
 
 export interface Settings {
   name: string
+  /** Colour of your name, 0 to 360. Null until you pick one. */
+  hue: number | null
   micId: string
   speakerId: string
   cameraId: string
@@ -37,7 +39,7 @@ export interface Settings {
 export interface ScreenChoice { height: 1080 | 2160; fps: 30 | 60; sound: boolean }
 
 export const DEFAULT_SETTINGS: Settings = {
-  name: '', micId: 'default', speakerId: 'default', cameraId: '', inputVolume: 1, outputVolume: 1, sharedVolume: 1, effectsVolume: 0.5,
+  name: '', hue: null, micId: 'default', speakerId: 'default', cameraId: '', inputVolume: 1, outputVolume: 1, sharedVolume: 1, effectsVolume: 0.5,
   noiseSuppression: true, micMode: 'voice', threshold: -50, hotkeys: { talk: null, mute: null, deafen: null },
   notifications: true, screen: { height: 1080, fps: 60, sound: true }
 }

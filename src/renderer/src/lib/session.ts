@@ -1,6 +1,6 @@
 import type { Account, ScreenChoice, Settings } from '../../../../shared/app'
 import { otherMember, type Item, type MemberId } from '../../../../shared/protocol'
-import {
+import { defaultHue,
   addWaiting, applyItems, emptyChat, openItems, setMessageState, toggled, type Chat, type Message, type MessageBody
 } from './chat'
 import { Call, type CallSignal, type CallStats, type EndReason, type PeerState, type Phase } from './call'
@@ -72,7 +72,7 @@ export class Session {
   private playback: { shared: GainNode; stop(): void } | null = null
 
   private constructor(
-    account: Account, private key: CryptoKey, me: MemberId, private name: string, private settings: Settings
+    account: Account, private key: CryptoKey, me: MemberId, private settings: Settings
   ) {
     this.state = {
       me, connected: false, online: false, replaced: false, chat: emptyChat, loaded: false, uploads: [], transfers: [],
@@ -110,7 +110,8 @@ export class Session {
           loaded: true,
           chat: applyItems(this.state.chat, opened, { history: message.reason === 'history', more: message.more })
         })
-        if (message.reason === 'history' && this.state.chat.names[this.state.me] !== this.name) void this.rename(this.name)
+        const { me, chat } = this.state
+        if (message.reason === 'history' && (chat.names[me] !== this.settings.name || (chat.hues[me] ?? null) !== this.settings.hue)) void this.saveProfile()
       }),
       refused: (id) => {
         this.forget(id)
@@ -129,7 +130,7 @@ export class Session {
 
   static async open(account: Account, settings: Settings) {
     const { contentKey } = await deriveKeys(account.secret)
-    const session = new Session(account, contentKey, account.me, settings.name, settings)
+    const session = new Session(account, contentKey, account.me, settings)
     await session.restoreWaiting()
     session.applySettings(settings)
     session.connection.open()
@@ -223,15 +224,18 @@ export class Session {
     })
     await this.put(`r:${message.id}:${me}`, 'react', list, message.id)
   }
-  async rename(name: string) {
-    this.name = name
-    await this.put(`p:${this.state.me}`, 'profile', { name })
+  /** Sends the name and colour from the settings to the other person. */
+  async saveProfile() {
+    const { name, hue } = this.settings
+    await this.put(`p:${this.state.me}`, 'profile', { name, hue })
   }
   older() {
     const oldest = this.state.chat.messages.find((m) => m.state === 'sent')
     if (oldest) this.connection.history(oldest.at)
   }
 
+  get theirHue() { return this.state.chat.hues[otherMember(this.state.me)] ?? defaultHue(otherMember(this.state.me)) }
+  get myHue() { return this.settings.hue ?? defaultHue(this.state.me) }
   get theirName() { return this.state.chat.names[otherMember(this.state.me)] ?? null }
 
   private announce(items: Item[]) {

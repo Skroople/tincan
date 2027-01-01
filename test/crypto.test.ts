@@ -104,3 +104,14 @@ test('push-to-talk opens the mic only while held, and never through mute', () =>
   expect(micOpen(after(ptt, { a: 'toggle-mute' }, down))).toBe(false)
   expect(micOpen(after(ptt, down, { a: 'push-to-talk', on: true }))).toBe(false)
 })
+
+test('a profile carries a colour, and older versions without one still work', async () => {
+  const open = (items: Item[]) => openItems(keys.contentKey, items)
+  const chat = applyItems(emptyChat, await open([
+    await make('p:a', 'profile', 'a', { name: 'Ada', hue: 150 }), await make('p:b', 'profile', 'b', { name: 'Deniz' })
+  ]))
+  expect(chat.names).toEqual({ a: 'Ada', b: 'Deniz' })
+  expect(chat.hues).toEqual({ a: 150 })
+  const odd = applyItems(chat, await open([await make('p:a', 'profile', 'a', { name: 'Ada', hue: 'red;' })]))
+  expect(odd.hues).toEqual({ a: 150 })
+})

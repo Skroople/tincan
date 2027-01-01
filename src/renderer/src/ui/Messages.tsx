@@ -24,6 +24,7 @@ export function Messages({ session, state, name, them }: { session: Session; sta
   const height = useRef(0)
   const first = useRef<{ id: string; height: number } | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
+  const [openedAt] = useState(Date.now)
 
   // Stay at the newest message, and keep the place when older ones load above.
   useLayoutEffect(() => {
@@ -70,7 +71,7 @@ export function Messages({ session, state, name, them }: { session: Session; sta
           return (
             <Fragment key={m.id}>
               {newDay && <h2 className="day">{day(m.at)}</h2>}
-              <MessageRow session={session} state={state} message={m} lead={lead} author={m.author === state.me ? name : them}
+              <MessageRow session={session} state={state} message={m} lead={lead} fresh={m.at > openedAt} author={m.author === state.me ? name : them}
                 editing={editing === m.id} onEdit={(on) => {
                   setEditing(on ? m.id : null)
                   if (!on) document.querySelector<HTMLElement>('.composer textarea')?.focus()
@@ -83,8 +84,8 @@ export function Messages({ session, state, name, them }: { session: Session; sta
   )
 }
 
-function MessageRow({ session, state, message: m, lead, author, editing, onEdit }: {
-  session: Session; state: SessionState; message: Message; lead: boolean; author: string; editing: boolean; onEdit(on: boolean): void
+function MessageRow({ session, state, message: m, lead, fresh, author, editing, onEdit }: {
+  session: Session; state: SessionState; message: Message; lead: boolean; fresh: boolean; author: string; editing: boolean; onEdit(on: boolean): void
 }) {
   const [picking, setPicking] = useState(false)
   const mine = m.author === state.me
@@ -92,7 +93,7 @@ function MessageRow({ session, state, message: m, lead, author, editing, onEdit 
   const react = (emoji: string) => { setPicking(false); void session.react(m, emoji) }
 
   return (
-    <article className="message" data-lead={lead} data-state={m.state} onKeyDown={(e) => { if (e.key === 'Escape') setPicking(false) }}>
+    <article className="message" data-lead={lead} data-fresh={fresh} data-state={m.state} onKeyDown={(e) => { if (e.key === 'Escape') setPicking(false) }}>
       {lead && <div className="byline"><strong className={mine ? 'you' : 'them'}>{author}</strong><time>{clock(m.at)}</time></div>}
       {m.unreadable ? <p className="problem">This message could not be decrypted.</p>
         : editing ? <EditBox message={m} onDone={(text) => { onEdit(false); if (text && text !== m.text) void session.edit(m, text) }} />

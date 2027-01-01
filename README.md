@@ -9,6 +9,7 @@ Chat, voice, video and screen sharing for exactly two people. No accounts, no se
 - Screen sharing at 1080p or 2160p, 30 or 60 fps, with computer sound on Windows and macOS
 - Video calls
 - Messages with editing and emoji reactions, saved and end-to-end encrypted
+- Your own name colour, which the other person sees too
 - Pictures and files. Up to 50 MB is saved on the server; larger files go straight to the other computer
 - Runs on free plans
 

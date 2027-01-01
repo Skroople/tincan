@@ -1,7 +1,7 @@
 {
   "name": "tincan",
   "productName": "Tincan",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Chat, voice, video and screen sharing for two people.",
   "license": "MIT",
   "author": "Skroople",
@@ -18,12 +18,12 @@
     "dist": "electron-vite build && electron-builder --publish never"
   },
   "dependencies": {
+    "@fontsource-variable/instrument-sans": "^6.0.1",
     "electron-updater": "^6.8.11",
     "uiohook-napi": "^1.5.5"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261229.1",
-    "@fontsource-variable/familjen-grotesk": "^6.0.3",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",

@@ -1,19 +1,23 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { HotkeyName, PlatformInfo, Settings } from '../../../../shared/app'
 import { playEffect } from '../lib/effects'
 import { Mic } from '../lib/mic'
+import { ColourPicker } from './ColourPicker'
 import { CopyCode } from './CopyCode'
 import { Dialog } from './Dialog'
 import { Choice } from './ScreenPicker'
 
 interface Props {
-  name: string; settings: Settings; platform: PlatformInfo; keyProblem: string | null
-  onSettings(part: Partial<Settings>): void; onRename(name: string): void; onLeave(): Promise<void>
+  hue: number; settings: Settings; platform: PlatformInfo; keyProblem: string | null
+  onSettings(part: Partial<Settings>): void; onLeave(): Promise<void>
   onClose(): void; invite(): Promise<string>
 }
 const LOWEST = -80
+const PAGES = ['You', 'Voice', 'Sound and camera', 'Keys', 'App'] as const
 
-export function SettingsPanel({ name, settings, platform, keyProblem, onSettings, onRename, onLeave, onClose, invite }: Props) {
+export function SettingsPanel({ hue, settings, platform, keyProblem, onSettings, onLeave, onClose, invite }: Props) {
+  const { name } = settings
+  const [page, setPage] = useState<(typeof PAGES)[number]>('You')
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
   const [hearing, setHearing] = useState(false)
   const [problem, setProblem] = useState('')
@@ -74,63 +78,21 @@ export function SettingsPanel({ name, settings, platform, keyProblem, onSettings
   )
   const talking = settings.micMode === 'push-to-talk'
 
-  return (
-    <Dialog title="Settings" className="settings" onClose={onClose}>
-      <section>
-        <h2>You</h2>
-        <label>Name<input defaultValue={name} maxLength={32} onBlur={(e) => {
+  const keys = (names: HotkeyName[]) => (
+    <>
+      {keyProblem && <p className="problem" role="alert">{keyProblem}</p>}
+      {names.map((n) => <KeyPicker key={n} name={n} settings={settings} onSettings={onSettings} />)}
+    </>
+  )
+  const pages: Record<(typeof PAGES)[number], ReactNode> = {
+    You: (
+      <>
+        <label>Name<input className="your-name" defaultValue={name} maxLength={32} onBlur={(e) => {
           const next = e.target.value.trim()
-          if (next && next !== name) onRename(next)
+          if (next && next !== name) onSettings({ name: next })
           else e.target.value = name
         }} /></label>
-      </section>
-
-      <section>
-        <h2>Microphone</h2>
-        {problem && <p className="problem" role="alert">{problem}</p>}
-        {device('audioinput', 'Input device', 'micId')}
-        {slider('Input volume', 'inputVolume', 2)}
-        <Choice label="Send my voice" value={settings.micMode} options={[['voice', 'When I speak'], ['push-to-talk', 'While I hold a key']]}
-          onChange={(micMode) => onSettings({ micMode })} />
-        <div className="meter" ref={bar}>
-          <label>{talking ? 'Input level' : 'Input level, and how loud you must be'}
-            {!talking && <span className="value">{settings.threshold} dB</span>}
-            <span className="track">
-              {!talking && <input type="range" min={LOWEST} max={0} step={1} value={settings.threshold} onChange={(e) => onSettings({ threshold: Number(e.target.value) })} />}
-            </span>
-          </label>
-        </div>
-        {talking && !settings.hotkeys.talk && <p className="problem">Choose a push-to-talk key below. Until then, nobody can hear you.</p>}
-        {talking && !platform.holdToTalk && <p className="problem">This desktop (Wayland) hides held keys from apps. Use “When I speak” with a mute key, or sign in to an X11 session.</p>}
-        <label className="check"><input type="checkbox" checked={settings.noiseSuppression} onChange={(e) => onSettings({ noiseSuppression: e.target.checked })} />Reduce background noise</label>
-        <label className="check"><input type="checkbox" checked={hearing} onChange={(e) => setHearing(e.target.checked)} />Play my microphone back to me (use headphones)</label>
-      </section>
-
-      <section>
-        <h2>Sound and camera</h2>
-        {device('audiooutput', 'Output device', 'speakerId')}
-        {slider('Output volume', 'outputVolume', 1)}
-        {slider('Sound effects', 'effectsVolume', 1, () => playEffect('message'))}
-        {device('videoinput', 'Camera', 'cameraId')}
-      </section>
-
-      <section>
-        <h2>Keys that work in every app</h2>
-        {keyProblem && <p className="problem" role="alert">{keyProblem}</p>}
-        {(['talk', 'mute', 'deafen'] as const).filter((n) => n !== 'talk' || platform.holdToTalk).map((n) => (
-          <KeyPicker key={n} name={n} settings={settings} onSettings={onSettings} />
-        ))}
-        <p className="note">Mouse side buttons work too. {platform.os === 'windows' && 'Keys do not reach Tincan while an app running as administrator is in front.'}</p>
-      </section>
-
-      <section>
-        <h2>App</h2>
-        <label className="check"><input type="checkbox" checked={autostart} onChange={async (e) => setAutostart(await window.tincan.autostart(e.target.checked))} />Start Tincan with the computer</label>
-        <label className="check"><input type="checkbox" checked={settings.notifications} onChange={(e) => onSettings({ notifications: e.target.checked })} />Show notifications</label>
-        <p className="note">Version {platform.version}</p>
-      </section>
-
-      <section>
+        <ColourPicker hue={hue} onPick={(next) => onSettings({ hue: next })} />
         <h2>Invite code</h2>
         <p>Anyone with this code can read the conversation. It is also your way back in after a reinstall.</p>
         {code ? <CopyCode code={code} /> : <button onClick={async () => setCode(await invite())}>Show invite code</button>}
@@ -141,7 +103,60 @@ export function SettingsPanel({ name, settings, platform, keyProblem, onSettings
             <button className="quiet" onClick={() => setLeaving(false)}>Cancel</button>
           </div>
         ) : <button className="quiet" onClick={() => setLeaving(true)}>Sign out on this device</button>}
-      </section>
+      </>
+    ),
+    Voice: (
+      <>
+        {problem && <p className="problem" role="alert">{problem}</p>}
+        {device('audioinput', 'Microphone', 'micId')}
+        {slider('Microphone volume', 'inputVolume', 2)}
+        <Choice label="Send my voice" value={settings.micMode} options={[['voice', 'When I speak'], ['push-to-talk', 'While I hold a key']]}
+          onChange={(micMode) => onSettings({ micMode })} />
+        {talking && platform.holdToTalk && keys(['talk'])}
+        {talking && platform.holdToTalk && !settings.hotkeys.talk && <p className="problem">Choose a push-to-talk key. Until then, nobody can hear you.</p>}
+        {talking && !platform.holdToTalk && <p className="problem">This desktop (Wayland) hides held keys from apps. Use “When I speak” with a mute key, or sign in to an X11 session.</p>}
+        <div className="meter" ref={bar}>
+          <label>{talking ? 'Input level' : 'Input level, and how loud you must be'}
+            {!talking && <span className="value">{settings.threshold} dB</span>}
+            <span className="track">
+              {!talking && <input type="range" min={LOWEST} max={0} step={1} value={settings.threshold} onChange={(e) => onSettings({ threshold: Number(e.target.value) })} />}
+            </span>
+          </label>
+        </div>
+        <label className="check"><input type="checkbox" checked={settings.noiseSuppression} onChange={(e) => onSettings({ noiseSuppression: e.target.checked })} />Reduce background noise</label>
+        <label className="check"><input type="checkbox" checked={hearing} onChange={(e) => setHearing(e.target.checked)} />Play my microphone back to me (use headphones)</label>
+      </>
+    ),
+    'Sound and camera': (
+      <>
+        {device('audiooutput', 'Speaker', 'speakerId')}
+        {slider('Speaker volume', 'outputVolume', 1)}
+        {slider('Sound effects', 'effectsVolume', 1, () => playEffect('message'))}
+        {device('videoinput', 'Camera', 'cameraId')}
+      </>
+    ),
+    Keys: (
+      <>
+        <p>These work while another app or a game is in front.</p>
+        {keys(platform.holdToTalk ? ['talk', 'mute', 'deafen'] : ['mute', 'deafen'])}
+        <p className="note">Mouse side buttons work too. {platform.os === 'windows' && 'Keys do not reach Tincan while an app running as administrator is in front.'}</p>
+      </>
+    ),
+    App: (
+      <>
+        <label className="check"><input type="checkbox" checked={autostart} onChange={async (e) => setAutostart(await window.tincan.autostart(e.target.checked))} />Start Tincan with the computer</label>
+        <label className="check"><input type="checkbox" checked={settings.notifications} onChange={(e) => onSettings({ notifications: e.target.checked })} />Show notifications</label>
+        <p className="note">Version {platform.version}</p>
+      </>
+    )
+  }
+
+  return (
+    <Dialog title="Settings" className="settings" onClose={onClose}>
+      <nav aria-label="Settings pages">
+        {PAGES.map((p) => <button key={p} aria-current={p === page ? 'page' : undefined} onClick={() => setPage(p)}>{p}</button>)}
+      </nav>
+      <section key={page} aria-label={page}>{pages[page]}</section>
     </Dialog>
   )
 }

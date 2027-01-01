@@ -1,5 +1,5 @@
 import {
-  BrowserWindow, Menu, Tray, app, desktopCapturer, dialog, ipcMain, nativeImage, net, protocol, safeStorage, session, shell,
+  BrowserWindow, Menu, Tray, app, desktopCapturer, dialog, ipcMain, nativeImage, nativeTheme, net, protocol, safeStorage, session, shell,
   systemPreferences,
   type IpcMainInvokeEvent
 } from 'electron'
@@ -43,6 +43,7 @@ else {
   app.on('before-quit', () => { quitting = true })
   app.on('will-quit', stopHotkeys)
   app.on('window-all-closed', () => { if (quitting) app.quit() })
+  nativeTheme.themeSource = 'dark'
   void app.whenReady().then(start)
 }
 
@@ -84,7 +85,7 @@ function limitPermissions() {
 function createWindow() {
   window = new BrowserWindow({
     width: 980, height: 720, minWidth: 420, minHeight: 480, show: false, icon,
-    backgroundColor: '#17262B', autoHideMenuBar: true, title: 'Tincan',
+    backgroundColor: '#000000', autoHideMenuBar: true, title: 'Tincan',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'), contextIsolation: true, sandbox: true, nodeIntegration: false,
       // Voice and key handling must keep working while another app is in front.

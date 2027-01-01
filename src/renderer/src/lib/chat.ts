@@ -16,9 +16,13 @@ export interface Chat {
   messages: Message[]
   reactions: Record<string, Partial<Record<MemberId, string[]>>>
   names: Partial<Record<MemberId, string>>
+  /** Colour each person picked, 0 to 360. */
+  hues: Partial<Record<MemberId, number>>
   hasOlder: boolean
 }
-export const emptyChat: Chat = { messages: [], reactions: {}, names: {}, hasOlder: false }
+/** Until someone picks a colour. The two are different, so names never look alike by chance. */
+export const defaultHue = (id: MemberId) => (id === 'a' ? 150 : 250)
+export const emptyChat: Chat = { messages: [], reactions: {}, names: {}, hues: {}, hasOlder: false }
 
 export type OpenItem = { item: Item; value: unknown }
 
@@ -37,6 +41,7 @@ export function applyItems(chat: Chat, opened: OpenItem[], options: { history?: 
   const messages = new Map(chat.messages.map((m) => [m.id, m]))
   const reactions = { ...chat.reactions }
   const names = { ...chat.names }
+  const hues = { ...chat.hues }
   const hasOlder = options.history ? !!options.more : chat.hasOlder
   const oldest = chat.messages.find((m) => m.state === 'sent')?.at ?? 0
 
@@ -52,10 +57,12 @@ export function applyItems(chat: Chat, opened: OpenItem[], options: { history?: 
     } else if (item.kind === 'react' && item.target) {
       reactions[item.target] = { ...reactions[item.target], [item.author]: (value as string[] | null) ?? [] }
     } else if (item.kind === 'profile' && value) {
-      names[item.author] = (value as { name: string }).name
+      const { name, hue } = value as { name: string; hue?: unknown }
+      names[item.author] = name
+      if (Number.isFinite(hue)) hues[item.author] = hue as number
     }
   }
-  return { messages: [...messages.values()].sort(byTime), reactions, names, hasOlder }
+  return { messages: [...messages.values()].sort(byTime), reactions, names, hues, hasOlder }
 }
 
 export const addWaiting = (chat: Chat, message: Message): Chat =>

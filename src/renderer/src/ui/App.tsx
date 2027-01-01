@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { DEFAULT_SETTINGS, type Account, type PlatformInfo, type Settings } from '../../../../shared/app'
 import { Session } from '../lib/session'
 import { Conversation } from './Conversation'
+import { morph } from './motion'
 import { Start } from './Start'
 
 export function App() {
@@ -27,28 +28,26 @@ export function App() {
     setSettings(next)
     void window.tincan.saveSettings(next)
     session?.applySettings(next)
+    if ('name' in part || 'hue' in part) void session?.saveProfile()
     if (part.hotkeys) void window.tincan.setHotkeys(next.hotkeys).then(setKeyProblem)
-  }
-  const rename = (next: string) => {
-    change({ name: next })
-    void session?.rename(next)
   }
   const enter = async (account: Account) => {
     await window.tincan.saveAccount(account)
-    setSession(await Session.open(account, settings))
+    const opened = await Session.open(account, settings)
+    morph(() => setSession(opened))
   }
   const leave = async () => {
     session?.close()
     await window.tincan.saveAccount(null)
-    setSession(null)
+    morph(() => setSession(null))
   }
 
   if (!platform) return null
-  if (!session) return <Start name={settings.name} onName={rename} onEnter={enter} />
+  if (!session) return <Start name={settings.name} hue={settings.hue} onProfile={change} onEnter={enter} />
   return (
     <Conversation
-      session={session} name={settings.name} settings={settings} platform={platform} keyProblem={keyProblem}
-      onSettings={change} onRename={rename} onLeave={leave}
+      session={session} settings={settings} platform={platform} keyProblem={keyProblem}
+      onSettings={change} onLeave={leave}
     />
   )
 }
