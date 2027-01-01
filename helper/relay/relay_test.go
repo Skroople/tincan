@@ -227,6 +227,49 @@ func TestLeaveEndsTheVideo(t *testing.T) {
 	}
 }
 
+// The relay takes input from the network, so a strange sender must not stop it for everyone.
+func TestSecondTrackIsIgnored(t *testing.T) {
+	r := start(t)
+	pc := client(t)
+	var tracks []*webrtc.TrackLocalStaticRTP
+	for _, mime := range []string{webrtc.MimeTypeVP8, webrtc.MimeTypeOpus} {
+		track, err := webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: mime}, mime, "ada")
+		check(t, err)
+		_, err = pc.AddTrack(track)
+		check(t, err)
+		tracks = append(tracks, track)
+	}
+	connect(t, pc, func(offer webrtc.SessionDescription) (webrtc.SessionDescription, error) {
+		return r.Publish("ada", offer)
+	})
+	for n := uint32(0); n < 200; n++ {
+		for _, track := range tracks {
+			_ = track.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: uint16(n), Timestamp: n * 450}, Payload: payload('h', n)})
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if p := r.sent["ada"]; p == nil || len(p.sizes) != 1 {
+		t.Fatal("expected exactly one size")
+	}
+}
+
+func TestNobodyJoinsAVideoThatEnded(t *testing.T) {
+	r := start(t)
+	publish(t, r, "ada", "h", "h")
+	packets, _ := watch(t, r, "can", "ada", "h")
+	next(t, packets)
+	r.mu.Lock()
+	p := r.sent["ada"]
+	r.mu.Unlock()
+	r.Leave("ada")
+	// A viewer whose connection was still being set up when the sender left.
+	if p.join("deniz", &viewer{pc: client(t)}) {
+		t.Fatal("joined a video that ended")
+	}
+}
+
 func TestUnknownPublisherIsAnError(t *testing.T) {
 	r := start(t)
 	pc := client(t)

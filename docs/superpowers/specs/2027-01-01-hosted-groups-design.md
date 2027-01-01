@@ -1,6 +1,6 @@
 # Hosted groups: design
 
-Status: approved on 1 January 2027. Nothing here is built.
+Status: approved on 1 January 2027. Stage 1 is done: all five tests passed, see `docs/superpowers/results/2027-01-01-hosted-groups-stage-1.md`. The relay exists in `helper/`, and nothing in the app uses it yet.
 
 ## What and why
 

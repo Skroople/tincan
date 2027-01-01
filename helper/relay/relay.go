@@ -33,7 +33,7 @@ type publication struct {
 	mu      sync.Mutex
 	codec   webrtc.RTPCodecCapability
 	sizes   map[string]*size
-	viewers map[string]*viewer
+	viewers map[string]*viewer // nil once the video ended
 }
 
 type size struct {
@@ -140,14 +140,27 @@ func (r *Relay) Watch(id, publisher, want string, offer webrtc.SessionDescriptio
 		_ = pc.Close()
 		return answer, err
 	}
+	if !p.join(id, v) {
+		_ = pc.Close()
+		return answer, errors.New("this person stopped sending")
+	}
+	return answer, nil
+}
+
+// join adds a viewer, in place of an older connection under the same name.
+func (p *publication) join(id string, v *viewer) bool {
 	p.mu.Lock()
+	if p.viewers == nil {
+		p.mu.Unlock()
+		return false
+	}
 	old := p.viewers[id]
 	p.viewers[id] = v
 	p.mu.Unlock()
 	if old != nil {
 		_ = old.pc.Close()
 	}
-	return answer, nil
+	return true
 }
 
 // Leave ends everything `id` sends and watches.
@@ -191,7 +204,7 @@ func (r *Relay) end(id string, p *publication) {
 func (p *publication) close() {
 	p.mu.Lock()
 	viewers := p.viewers
-	p.viewers = map[string]*viewer{}
+	p.viewers = nil
 	p.mu.Unlock()
 	_ = p.pc.Close()
 	for _, v := range viewers {
@@ -215,6 +228,10 @@ func (p *publication) drop(id string, only *viewer) {
 func (p *publication) receive(track *webrtc.TrackRemote) {
 	name := track.RID()
 	p.mu.Lock()
+	if p.sizes[name] != nil { // one connection carries one video or one voice
+		p.mu.Unlock()
+		return
+	}
 	p.sizes[name] = &size{ssrc: track.SSRC(), last: time.Now()}
 	if len(p.sizes) == 1 {
 		p.codec = track.Codec().RTPCodecCapability
