@@ -1,0 +1,27 @@
+appId: com.skroople.tincan
+productName: Tincan
+artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+files: [out/**, build/icon.png, package.json]
+npmRebuild: false
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+  resetAdHocDarwinSignature: true
+win:
+  target: nsis
+mac:
+  target: [{ target: dmg, arch: [x64, arm64] }, { target: zip, arch: [x64, arm64] }]
+  category: public.app-category.social-networking
+  # Ad-hoc signature: free, and Apple silicon refuses to run apps without any signature.
+  identity: '-'
+  hardenedRuntime: false
+  extendInfo:
+    NSMicrophoneUsageDescription: Tincan sends your voice during calls.
+    NSCameraUsageDescription: Tincan sends your camera picture when you turn it on.
+    NSAudioCaptureUsageDescription: Tincan sends computer sound when you share your screen.
+linux:
+  target: AppImage
+  category: Network
+publish: { provider: github, owner: Skroople, repo: tincan }

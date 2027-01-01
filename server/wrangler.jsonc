@@ -1,0 +1,10 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "tincan",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "durable_objects": { "bindings": [{ "name": "CONVERSATION", "class_name": "Conversation" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Conversation"] }],
+  "observability": { "enabled": false }
+  // Secrets, set with `wrangler secret put`: SETUP_KEY, and optionally TURN_KEY_ID and TURN_KEY_TOKEN.
+}
