@@ -9,13 +9,14 @@ import { Choice } from './ScreenPicker'
 
 interface Props {
   hue: number; settings: Settings; platform: PlatformInfo; keyProblem: string | null
-  onSettings(part: Partial<Settings>): void; onLeave(): Promise<void>
-  onClose(): void; invite(): Promise<string>
+  onSettings(part: Partial<Settings>): void; onClose(): void
+  /** Only while the two-person chat is open. */
+  two?: { onLeave(): Promise<void>; invite(): Promise<string> }
 }
 const LOWEST = -80
 const PAGES = ['You', 'Voice', 'Sound and camera', 'Keys', 'App'] as const
 
-export function SettingsPanel({ hue, settings, platform, keyProblem, onSettings, onLeave, onClose, invite }: Props) {
+export function SettingsPanel({ hue, settings, platform, keyProblem, onSettings, onClose, two }: Props) {
   const { name } = settings
   const [page, setPage] = useState<(typeof PAGES)[number]>('You')
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
@@ -93,16 +94,16 @@ export function SettingsPanel({ hue, settings, platform, keyProblem, onSettings,
           else e.target.value = name
         }} /></label>
         <ColourPicker hue={hue} onPick={(next) => onSettings({ hue: next })} />
-        <h2>Invite code</h2>
-        <p>Anyone with this code can read the conversation. It is also your way back in after a reinstall.</p>
-        {code ? <CopyCode code={code} /> : <button onClick={async () => setCode(await invite())}>Show invite code</button>}
-        {leaving ? (
+        {two && <h2>Invite code</h2>}
+        {two && <p>Anyone with this code can read the conversation. It is also your way back in after a reinstall.</p>}
+        {two && (code ? <CopyCode code={code} /> : <button onClick={async () => setCode(await two.invite())}>Show invite code</button>)}
+        {two && (leaving ? (
           <div className="row">
             <p>You can only come back with the invite code.</p>
-            <button className="leave" onClick={onLeave}>Sign out</button>
+            <button className="leave" onClick={two.onLeave}>Sign out</button>
             <button className="quiet" onClick={() => setLeaving(false)}>Cancel</button>
           </div>
-        ) : <button className="quiet" onClick={() => setLeaving(true)}>Sign out on this device</button>}
+        ) : <button className="quiet" onClick={() => setLeaving(true)}>Sign out on this device</button>)}
       </>
     ),
     Voice: (

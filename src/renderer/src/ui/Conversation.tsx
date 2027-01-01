@@ -1,44 +1,33 @@
 import { Headphones, HeadphoneOff, Mic, MicOff, MonitorUp, Phone, PhoneOff, Settings as Gear, Video, Volume2 } from 'lucide-react'
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore, type DragEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { PlatformInfo, Settings, UpdateState } from '../../../../shared/app'
-import { encodeInvite } from '../lib/crypto'
 import type { Session, SessionState } from '../lib/session'
-import { Composer } from './Composer'
-import { Messages } from './Messages'
+import { ChatPane } from './ChatPane'
 import { morph } from './motion'
 import { People, Person, Picture, colours } from './Room'
 import { ScreenPicker } from './ScreenPicker'
-import { SettingsPanel } from './SettingsPanel'
 import { Frame } from './Start'
-import { Transfers, Uploads } from './Transfers'
+import { Transfers } from './Transfers'
 
 interface Props {
-  session: Session; settings: Settings; platform: PlatformInfo; keyProblem: string | null
-  onSettings(part: Partial<Settings>): void; onLeave(): Promise<void>
+  session: Session; settings: Settings; platform: PlatformInfo; menu: ReactNode; update: UpdateState
+  onSettings(part: Partial<Settings>): void; onOpenSettings(): void; onLeave(): Promise<void>
 }
 
 export function Conversation(props: Props) {
   const { session, settings, platform } = props
   const state = useSyncExternalStore(session.subscribe, () => session.state)
-  const [open, setOpen] = useState<'settings' | 'screen' | null>(null)
-  const [update, setUpdate] = useState<UpdateState>({ state: 'none' })
-  const [dropping, setDropping] = useState(false)
+  const [picking, setPicking] = useState(false)
   const them = session.theirName ?? 'Them'
   const inCall = state.phase !== 'idle' && state.phase !== 'ringing'
   const wanted = !inCall ? 'chat' : state.peer.screen ? 'screen' : 'call'
   const [layout, setLayout] = useState(wanted)
 
   useLayoutEffect(() => { if (wanted !== layout) morph(() => setLayout(wanted)) }, [wanted])
-  useEffect(() => window.tincan.onUpdate(setUpdate), [])
-  useEffect(() => window.tincan.onHotkey(({ name, down }) => {
-    if (session.state.phase === 'idle') return
-    if (name === 'talk') session.act({ a: 'hold', down })
-    else if (down) session.act({ a: name === 'mute' ? 'toggle-mute' : 'toggle-deafen' })
-  }), [session])
-
   if (state.replaced) {
     return (
       <Frame you={settings.name} youHue={session.myHue} them={them} themHue={session.theirHue}>
+        {props.menu}
         <h1>Open on another device</h1>
         <p>You joined this conversation again somewhere else, so this device was signed out.</p>
         <div className="row"><button className="main" onClick={props.onLeave}>Use an invite code here</button></div>
@@ -46,12 +35,6 @@ export function Conversation(props: Props) {
     )
   }
 
-  const drag = (e: DragEvent) => {
-    if (!e.dataTransfer.types.includes('Files')) return
-    e.preventDefault()
-    setDropping(e.type === 'dragover')
-    if (e.type === 'drop') for (const file of e.dataTransfer.files) void session.sendFile(file)
-  }
   const { voice, peer, stats } = state
   const waitingForKey = inCall && voice.pushToTalk && !voice.held && !voice.muted && !voice.deafened
   const yourNote = !state.connected ? 'Connecting' : waitingForKey ? `Hold ${settings.hotkeys.talk?.label ?? 'your key'} to talk` : inCall ? '' : 'You'
@@ -59,7 +42,7 @@ export function Conversation(props: Props) {
     ?? (inCall || !state.connected ? '' : state.online ? 'Online' : session.theirName ? 'Offline' : 'Not joined yet')
 
   return (
-    <div className="app" data-layout={layout} style={colours(session.myHue, session.theirHue)} onDragOver={drag} onDragLeave={drag} onDrop={drag}>
+    <div className="app" data-layout={layout} style={colours(session.myHue, session.theirHue)}>
       <section className="room" aria-label="Call">
         {layout === 'screen' && peer.screen && (
           <div className="tile stage">
@@ -84,39 +67,20 @@ export function Conversation(props: Props) {
           </div>
         ) : (
           <Controls session={session} state={state} inCall={inCall} them={them}
-            onScreen={() => (state.screen ? void session.stopScreen() : setOpen('screen'))} onSettings={() => setOpen('settings')} />
+            onScreen={() => (state.screen ? void session.stopScreen() : setPicking(true))} onSettings={props.onOpenSettings} />
         )}
       </section>
 
-      <section className="chat" data-dropping={dropping} aria-label={`Conversation with ${them}`}>
-        {state.notice && <Banner text={state.notice}><button className="quiet" onClick={() => session.notice(null)}>Dismiss</button></Banner>}
-        {update.state === 'ready' && (
-          <Banner text={`Version ${update.version} is ready.`}><button onClick={() => window.tincan.installUpdate()}>Restart to update</button></Banner>
-        )}
-        {update.state === 'download' && (
-          <Banner text={`Version ${update.version} is out.`}><a href={update.url} target="_blank" rel="noreferrer">Open the download page</a></Banner>
-        )}
-        <Messages chat={session} state={state} />
-        <Uploads chat={session} uploads={state.uploads} />
+      <ChatPane chat={session} state={state} menu={props.menu} update={props.update}>
         <Transfers session={session} transfers={state.transfers} them={them} />
-        <Composer chat={session} to={them} />
-        {dropping && <div className="drop">Drop to send to {them}</div>}
-      </section>
+      </ChatPane>
 
-      {open === 'screen' && (
-        <ScreenPicker choice={settings.screen} hasSound={platform.screenSound} onClose={() => setOpen(null)}
-          onShare={(id, screen) => { setOpen(null); props.onSettings({ screen }); void session.shareScreen(id, screen) }} />
-      )}
-      {open === 'settings' && (
-        <SettingsPanel {...props} hue={session.myHue} onClose={() => setOpen(null)}
-          invite={async () => { const a = await window.tincan.loadAccount(); return a ? encodeInvite(a) : '' }} />
+      {picking && (
+        <ScreenPicker choice={settings.screen} hasSound={platform.screenSound} onClose={() => setPicking(false)}
+          onShare={(id, screen) => { setPicking(false); props.onSettings({ screen }); void session.shareScreen(id, screen) }} />
       )}
     </div>
   )
-}
-
-function Banner({ text, children }: { text: string; children: ReactNode }) {
-  return <div className="banner" role="status"><span>{text}</span>{children}</div>
 }
 
 function Controls({ session, state, inCall, them, onScreen, onSettings }: {

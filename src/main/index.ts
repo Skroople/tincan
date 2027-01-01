@@ -97,9 +97,12 @@ function createWindow() {
   const startHidden = process.argv.includes('--hidden')
   window.once('ready-to-show', () => { if (!startHidden) window?.show() })
   window.on('close', (e) => {
-    if (quitting) return
     e.preventDefault()
     window?.hide()
+    if (!quitting) return
+    // The window says goodbye to the other computers first. Without it they notice after about 10 seconds.
+    void window?.webContents.executeJavaScript("window.dispatchEvent(new Event('pagehide'))").catch(() => {})
+    setTimeout(() => window?.destroy(), 300)
   })
   window.on('focus', () => window?.flashFrame(false))
   window.webContents.setWindowOpenHandler(({ url }) => {

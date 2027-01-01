@@ -8,7 +8,11 @@ const strength = (db: number) => Math.max(0, Math.min(1, (db + 55) / 45))
 export const colours = (you: number | null, them: number) => ({ '--you-hue': you ?? 150, '--them-hue': them }) as CSSProperties
 
 /** Both people. A tile gets an outline in its person's colour while they talk, and theirs pulses while it rings. */
-export function People({ levels, ringing, children }: { levels?: { mine: number; theirs: number }; ringing?: boolean; children: ReactNode }) {
+export function People({ levels, ringing, many, children }: {
+  levels?: { mine: number; theirs: number }; ringing?: boolean
+  /** More than two people, in two columns. */
+  many?: boolean; children: ReactNode
+}) {
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!levels && !ringing) return
@@ -34,14 +38,14 @@ export function People({ levels, ringing, children }: { levels?: { mine: number;
       style.removeProperty('--them-level')
     }
   }, [levels, ringing])
-  return <div className="people" ref={box}>{children}</div>
+  return <div className="people" data-many={many} ref={box}>{children}</div>
 }
 
-export function Person({ name, side, note, camera, muted, deafened, sharing }: {
-  name: string; side: 'you' | 'them'; note?: string; camera?: MediaStream | null; muted?: boolean; deafened?: boolean; sharing?: boolean
+export function Person({ name, side, note, away, camera, muted, deafened, sharing }: {
+  name: string; side?: 'you' | 'them'; note?: string; away?: boolean; camera?: MediaStream | null; muted?: boolean; deafened?: boolean; sharing?: boolean
 }) {
   return (
-    <div className={`tile person ${side}`} data-camera={!!camera}>
+    <div className={`tile person ${side ?? ''}`} data-away={away} data-camera={!!camera}>
       {camera && <Picture stream={camera} mirrored={side === 'you'} />}
       <div className="label">
         <strong title={name}>{name}</strong>

@@ -37,7 +37,7 @@ const SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.cloudflare.com:3478' }]
 const GATHER_MS = 2000
 const CONNECT_MS = 15_000
 /** A short break is normal on Wi-Fi. */
-const LOST_MS = 8000
+const LOST_MS = 5000
 /** Little is handed to the browser at a time, so a picture does not wait behind much of a large file. */
 const FULL_BYTES = 1024 * 1024
 const LOW_BYTES = 256 * 1024

@@ -28,6 +28,9 @@ export interface Upload { id: string; name: string; done: number; error?: string
 
 /** What the message list and the text box need. Two-person chats and groups both provide it. */
 export interface ChatSource {
+  readonly id: string
+  /** Of the other person, or of the group. */
+  readonly name: string
   readonly state: { me: string; chat: Chat; loaded: boolean; uploads: Upload[]; notice: string | null }
   readonly unread: number
   /** Shown while there are no messages. */
@@ -48,7 +51,8 @@ export interface ChatSource {
   hueOf(id: string): number
   openFile(file: AnyFile): Promise<Blob>
   /** Groups only: whether the file is on this computer, and whose has it if not. */
-  fileState?(message: Message): FileProgress & { from: string }
+  /** `from` is null when the person who sent it is no longer in the group. */
+  fileState?(message: Message): FileProgress & { from: string | null }
   saveFile?(message: Message): Promise<void>
 }
 

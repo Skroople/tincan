@@ -70,6 +70,7 @@ export class Session implements ChatSource {
   private outbox: Record<string, Put>
   private outboxKey: string
   private last: LastSeen
+  readonly id = 'two'
   private output = { voice: new Audio(), sound: new Audio() }
   private playback: { shared: GainNode; stop(): void } | null = null
 
@@ -239,6 +240,7 @@ export class Session implements ChatSource {
 
   get theirHue() { return this.state.chat.hues[otherMember(this.state.me)] ?? defaultHue(otherMember(this.state.me)) }
   get myHue() { return this.settings.hue ?? defaultHue(this.state.me) }
+  get name() { return this.theirName ?? 'Them' }
   get unread() { return unreadCount(this.state.chat, this.state.me, this.last.at) }
   seen() { if (this.last.look(this.state.chat)) this.set({}) }
   nameOf(id: string) { return id === this.state.me ? this.settings.name : this.theirName ?? 'Them' }
@@ -259,7 +261,7 @@ export class Session implements ChatSource {
   }
   private notify(title: string, body: string) {
     if (!this.settings.notifications) return
-    notify('two', title, body)
+    notify(this.id, title, body)
   }
 
   // ---- files ----

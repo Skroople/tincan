@@ -192,10 +192,10 @@ function Attachment({ chat, state, message }: { chat: ChatSource; state: ChatSou
   if (picture && !problem && (here || (where.state === 'loading' && !busy))) return <div className="picture-loading" role="status">Loading picture</div>
   const note = problem
     || (here ? fileSize(file.size)
-      : where.state === 'remote' ? `${fileSize(file.size)}, on ${where.from}'s computer`
+      : where.state === 'remote' ? `${fileSize(file.size)}, on ${where.from ?? 'a member'}'s computer`
         : where.state === 'loading' ? `${fileSize(where.done)} of ${fileSize(file.size)}`
           : where.state === 'failed' ? 'Could not be loaded. The space for group files may be full.'
-            : message.author === state.me ? 'No longer on this computer' : `Available when ${where.from} is online`)
+            : message.author === state.me ? 'No longer on this computer' : `Available when ${where.from ?? 'someone who has it'} is online`)
   return (
     <div className="file">
       <FileIcon size={20} aria-hidden="true" />

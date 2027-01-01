@@ -213,7 +213,7 @@ export class GroupSession implements ChatSource {
     const progress = files[message.file!.id] ?? { state: 'remote' as const, done: 0 }
     // The host can pass it on when the person who sent it is not there.
     const from = progress.state === 'remote' && !online.includes(message.author) && host ? host : message.author
-    return { ...progress, from: this.nameOf(from) }
+    return { ...progress, from: this.state.roster?.members.includes(from) ? this.nameOf(from) : null }
   }
   async saveFile(message: Message) {
     const file = message.file as Parameters<GroupFiles['open']>[0]
