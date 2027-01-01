@@ -23,6 +23,8 @@ Download the file for your system from [Releases](https://github.com/Skroople/ti
 | macOS | `arm64.dmg` for Apple silicon, `x64.dmg` for Intel | Open it once, then allow it in System Settings, Privacy & Security. |
 | Linux | `.AppImage` | Make it executable, then run it. |
 
+The Windows setup lets you choose desktop and Start menu shortcuts, and whether Tincan starts when you sign in. On every system you can change startup later under Settings, App.
+
 Windows and Linux update by themselves. On macOS the app tells you when a new version is out.
 
 ## Set up your server

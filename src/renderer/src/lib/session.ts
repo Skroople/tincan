@@ -283,8 +283,10 @@ export class Session {
   }
   private addTransfer(info: Transfer, file: File | null) {
     this.set({ transfers: [...this.state.transfers, info] })
-    this.transfers.set(info.id, new DirectTransfer(info, file, (s) => void this.signal(s), (next) =>
-      this.set({ transfers: this.state.transfers.map((t) => (t.id === next.id ? next : t)) })))
+    this.transfers.set(info.id, new DirectTransfer(info, file, (s) => void this.signal(s), (next) => {
+      if (next.state === 'finished' && !next.outgoing) playEffect('done')
+      this.set({ transfers: this.state.transfers.map((t) => (t.id === next.id ? next : t)) })
+    }))
   }
   acceptTransfer(id: string) { void this.transfers.get(id)?.accept() }
   closeTransfer(id: string) {
@@ -321,6 +323,7 @@ export class Session {
     } else if (phase === 'calling') playEffect('calling', true)
     else stopLoop()
 
+    if (phase === 'reconnecting') playEffect('lost')
     if (phase === 'connecting') await this.startMic()
     if (phase === 'active' && !wasTalking) {
       playEffect('join')

@@ -32,7 +32,8 @@ let lastSources: Electron.DesktopCapturerSource[] = []
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
 ])
-app.setAppUserModelId('com.skroople.tincan')
+// Electron adds a Start menu shortcut for this ID. Test runs need their own, or the installed app gets Electron's icon.
+app.setAppUserModelId(app.isPackaged ? 'com.skroople.tincan' : 'com.skroople.tincan.dev')
 // Ring and voice must play without a click first.
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
 

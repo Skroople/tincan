@@ -1,6 +1,7 @@
 const files = import.meta.glob<string>('../sounds/*.wav', { eager: true, query: '?url', import: 'default' })
 export type Effect =
   | 'ring' | 'calling' | 'join' | 'leave' | 'mute' | 'unmute' | 'deafen' | 'undeafen' | 'message' | 'share-start' | 'share-stop'
+  | 'lost' | 'done'
 
 let volume = 0.5
 let speaker = 'default'
