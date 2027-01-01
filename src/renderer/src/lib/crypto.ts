@@ -21,26 +21,34 @@ const PREFIX = 'tincan1.'
 
 export const newInvite = (server: string): Invite => ({ conversation: randomId(16), secret: randomId(32), server })
 
-/** conversation id (16 bytes) + secret (32) + first 4 bytes of SHA-256 over the rest + server address */
-export async function encodeInvite({ conversation, secret, server }: Invite) {
-  const head = [...fromBase64Url(conversation), ...fromBase64Url(secret)]
-  const rest = [...encoder.encode(server)]
-  const sum = await checksum(new Uint8Array([...head, ...rest]))
-  return PREFIX + toBase64Url(new Uint8Array([...head, ...sum, ...rest]))
-}
+export const encodeInvite = ({ conversation, secret, server }: Invite) =>
+  encodeCode(PREFIX, [...fromBase64Url(conversation), ...fromBase64Url(secret)], server)
 
 /** Returns null for anything that is not a complete, undamaged code. */
 export async function decodeInvite(code: string): Promise<Invite | null> {
+  const parts = await decodeCode(PREFIX, 48, code)
+  return parts && {
+    conversation: toBase64Url(parts.head.subarray(0, 16)), secret: toBase64Url(parts.head.subarray(16)), server: parts.server
+  }
+}
+
+/** A code is its prefix and then, in base64url: ids and keys, the first 4 bytes of SHA-256 over the rest, server address. */
+export async function encodeCode(prefix: string, head: number[], server: string) {
+  const rest = [...encoder.encode(server)]
+  const sum = await checksum(new Uint8Array([...head, ...rest]))
+  return prefix + toBase64Url(new Uint8Array([...head, ...sum, ...rest]))
+}
+export async function decodeCode(prefix: string, headLength: number, code: string) {
   const text = code.replace(/\s/g, '')
-  if (!text.startsWith(PREFIX)) return null
+  if (!text.startsWith(prefix)) return null
   try {
-    const bytes = fromBase64Url(text.slice(PREFIX.length))
-    if (bytes.length < 53) return null
-    const sum = await checksum(new Uint8Array([...bytes.subarray(0, 48), ...bytes.subarray(52)]))
-    if (!sum.every((b, i) => b === bytes[48 + i])) return null
-    const server = serverAddress(decoder.decode(bytes.subarray(52)))
-    if (!server) return null
-    return { conversation: toBase64Url(bytes.subarray(0, 16)), secret: toBase64Url(bytes.subarray(16, 48)), server }
+    const bytes = fromBase64Url(text.slice(prefix.length))
+    if (bytes.length < headLength + 5) return null
+    const head = bytes.slice(0, headLength), rest = bytes.subarray(headLength + 4)
+    const sum = await checksum(new Uint8Array([...head, ...rest]))
+    if (!sum.every((b, i) => b === bytes[headLength + i])) return null
+    const server = serverAddress(decoder.decode(rest))
+    return server ? { head, server } : null
   } catch {
     return null
   }
