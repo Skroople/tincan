@@ -1,5 +1,5 @@
 import { ArrowDownToLine, FileIcon, Pencil, SmilePlus } from 'lucide-react'
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type SyntheticEvent, Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { reactionList, type Message, type SavedFile } from '../lib/chat'
 import { isPicture } from '../lib/files'
 import type { Session, SessionState } from '../lib/session'
@@ -151,12 +151,16 @@ function save(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
 }
 
+/** An SVG without a size of its own would be drawn 0 wide. */
+const giveWidth = (e: SyntheticEvent<HTMLImageElement>) => { e.currentTarget.width ||= e.currentTarget.naturalWidth }
+
 function Attachment({ session, file }: { session: Session; file: SavedFile }) {
   const [url, setUrl] = useState('')
   const [problem, setProblem] = useState('')
   const [busy, setBusy] = useState(false)
   const full = useRef<HTMLDialogElement>(null)
-  const picture = isPicture(file)
+  const [broken, setBroken] = useState(false)
+  const picture = isPicture(file) && !broken
 
   useEffect(() => {
     if (!picture) return
@@ -174,7 +178,7 @@ function Attachment({ session, file }: { session: Session; file: SavedFile }) {
   if (picture && url) {
     return (
       <>
-        <button className="picture" aria-label={`Open ${file.name}`} onClick={() => full.current!.showModal()}><img src={url} alt={file.name} /></button>
+        <button className="picture" aria-label={`Open ${file.name}`} onClick={() => full.current!.showModal()}><img src={url} alt={file.name} onLoad={giveWidth} onError={() => setBroken(true)} /></button>
         <dialog ref={full} className="full" aria-label={file.name} onClick={() => full.current!.close()}>
           <img src={url} alt={file.name} />
           <button onClick={(e) => { e.stopPropagation(); void download() }}><ArrowDownToLine size={17} />Save</button>
@@ -182,6 +186,7 @@ function Attachment({ session, file }: { session: Session; file: SavedFile }) {
       </>
     )
   }
+  if (picture && !problem) return <div className="picture-loading" role="status">Loading picture</div>
   return (
     <div className="file">
       <FileIcon size={20} aria-hidden="true" />

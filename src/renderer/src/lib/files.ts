@@ -3,8 +3,17 @@ import type { SavedFile } from './chat'
 import { chunkContext, decryptBytes, encryptBytes, randomId, type Bytes } from './crypto'
 
 export const fitsOnServer = (size: number) => size <= MAX_SAVED_FILE_BYTES
-/** Only formats that cannot carry scripts are shown inside the app. */
-export const isPicture = (file: { type: string }) => /^image\/(png|jpeg|gif|webp|avif|bmp)$/.test(file.type)
+/** Formats Chromium can draw. Show them only with <img>, where an SVG cannot run scripts. */
+export const isPicture = (file: { type: string }) => /^image\/(png|apng|jpeg|gif|webp|avif|bmp|svg\+xml|x-icon)$/.test(file.type)
+
+const PICTURE_ENDINGS: Record<string, string> = {
+  png: 'png', apng: 'apng', jpg: 'jpeg', jpeg: 'jpeg', jfif: 'jpeg', gif: 'gif', webp: 'webp', avif: 'avif', bmp: 'bmp', svg: 'svg+xml', ico: 'x-icon'
+}
+/** Some systems give no type, or an unusual one such as image/jpg. Then the file name decides. */
+export function fileType(file: { name: string; type: string }) {
+  const ending = PICTURE_ENDINGS[file.name.split('.').pop()!.toLowerCase()]
+  return ending && !isPicture(file) && (!file.type || file.type.startsWith('image/')) ? `image/${ending}` : file.type
+}
 
 // ---- files saved on the server ----
 
@@ -33,8 +42,9 @@ export class FileStore {
       await this.request('PUT', `${id}/${i}`, await encryptBytes(this.key, data, chunkContext(id, i, chunks)))
       progress((i + 1) / chunks)
     }
-    const saved = { id, name: file.name, type: file.type, size: file.size, chunks }
-    this.opened.set(id, Promise.resolve(file))
+    const saved = { id, name: file.name, type: fileType(file), size: file.size, chunks }
+    // A picture needs its type to be drawn, and the file itself may not carry it.
+    this.opened.set(id, Promise.resolve(file.slice(0, file.size, saved.type)))
     return saved
   }
 
