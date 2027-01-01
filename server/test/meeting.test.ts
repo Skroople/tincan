@@ -141,7 +141,7 @@ test('two PCs find each other and shake hands through the meeting point', async 
   const host: MeetingPoint = openMeeting(code, 'host', {
     open: (_, clock) => clocks.push(clock), hosts: () => {}, closed: () => {},
     message: (from, body) => {
-      gate ??= answerGuest({ code, ...ada, roster }, (b) => host.send(from, b), { admit: async () => null, answer: async (id, sdp) => `${id} ${sdp}` })
+      gate ??= answerGuest(() => ({ code, ...ada, roster }), (b) => host.send(from, b), { admit: async () => null, answer: async (id, sdp) => `${id} ${sdp}` })
       gate.receive(body)
     }
   })

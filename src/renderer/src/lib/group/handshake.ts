@@ -104,19 +104,20 @@ export function knock(context: Context, send: Send, patience = HI_MS) {
 
 // ---- the host, for one guest ----
 
-export function answerGuest(context: Context, send: Send, gate: Gate) {
-  const { code, me, roster } = context
+/** `context` is read again for each message, because the member list changes while guests arrive. */
+export function answerGuest(context: () => Context, send: Send, gate: Gate) {
   const say = (m: Message) => send(JSON.stringify(m))
   let open: { key: CryptoKey; guest: string; host: string } | null = null
   let knocked = ''
 
   async function hi(m: Extract<Message, { t: 'knock' }>) {
+    const { code, me, key: own, roster } = context()
     if (typeof m.e !== 'string' || m.e === knocked || !roster) return
     if (m.p !== GROUP_PROTOCOL) return say({ t: 'version' })
     knocked = m.e
     const mine = await freshKey()
     const key = await sharedKey(mine.secret, m.e, code.creator, m.e, mine.e)
-    const sig = await sign(context.key, 'host', [code.group, m.e, mine.e])
+    const sig = await sign(own, 'host', [code.group, m.e, mine.e])
     open = { key, guest: m.e, host: mine.e }
     say({ t: 'hi', e: mine.e, box: await encryptJson(key, { id: me, sig, roster }, 'hi') })
   }
@@ -124,6 +125,7 @@ export function answerGuest(context: Context, send: Send, gate: Gate) {
   async function offer(m: Extract<Message, { t: 'offer' }>) {
     if (!open) return
     const { key, guest, host } = open
+    const { code, roster } = context()
     const box = await decryptJson<{ id: string; sig: string; proof?: string; sdp: string; roster: Roster | null }>(key, m.box, 'offer')
     if (open?.key !== key) return
     open = null // One answer for each knock.

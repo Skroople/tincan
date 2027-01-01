@@ -19,7 +19,7 @@ export const MEETING_PING_MS = 300_000
 export const GROUP_PROTOCOL = 1
 export const MAX_MEMBERS = 6
 export const MAX_GROUP_NAME = 40
-export const MAX_ITEM_CHARS = 64 * 1024
+export const MAX_ITEM_CHARS = 32 * 1024
 export const MAX_GROUP_FILE_BYTES = 2 * 1024 ** 3
 /** Pictures up to this size are copied to everyone. Other files wait until somebody wants them. */
 export const AUTO_PICTURE_BYTES = 10 * 1024 ** 2

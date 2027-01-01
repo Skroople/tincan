@@ -20,7 +20,7 @@ function meet(guest: Context, host: Context, gate: Partial<Gate> = {}, change: (
     seen.push(body)
     for (const b of [change(body, seen.length)].flat()) queueMicrotask(() => to().receive(b))
   }
-  const h = answerGuest(host, carry(() => g), {
+  const h = answerGuest(() => host, carry(() => g), {
     admit: async (id, invited, r) => { calls.push({ id, invited, roster: r }); return null }, answer: async (_id, sdp) => `answer to ${sdp}`, ...gate
   })
   const g: ReturnType<typeof knock> = knock(guest, carry(() => h), 300)
@@ -112,7 +112,7 @@ test('a changed message is refused, a repeated one is ignored', async () => {
 })
 
 test('garbage is ignored, silence gives up, and another protocol number says so', async () => {
-  const h = answerGuest(as(ada, both), () => { throw new Error('must not answer') }, { admit: async () => null, answer: async () => '' })
+  const h = answerGuest(() => as(ada, both), () => { throw new Error('must not answer') }, { admit: async () => null, answer: async () => '' })
   for (const body of ['', 'null', '[]', '{}', '{"t":"offer","box":"AAAA"}', '{"t":"knock"}', '{"t":"knock","p":1,"e":"x"}']) h.receive(body)
   await new Promise((r) => setTimeout(r, 30))
   await expect(meet(as(can, both), as(ada, both), {}, () => []).host).rejects.toThrow()
