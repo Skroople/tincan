@@ -1,8 +1,8 @@
 {
   "name": "tincan",
   "productName": "Tincan",
-  "version": "0.3.0",
-  "description": "Chat, voice, video and screen sharing for two people.",
+  "version": "0.4.0",
+  "description": "Chat, voice, video and screen sharing for two people, and group chat for up to six.",
   "license": "MIT",
   "author": "Skroople",
   "private": true,

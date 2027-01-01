@@ -48,6 +48,11 @@ export function Frame({ you, youHue, them, themHue, themNote, children }: {
   )
 }
 
+const failed = (error: unknown) => {
+  console.warn('start', error)
+  return 'This could not be saved on your computer. Check that there is free space, then try again.'
+}
+
 export function Start({ first, name, hue, two, groups, onProfile, onEnter, onGroup, onLeaveGroup, onOpen, onAdding, onBack }: Props) {
   const [step, setStep] = useState<Step>({ at: name ? first : 'name' })
   const [error, setError] = useState('')
@@ -61,9 +66,16 @@ export function Start({ first, name, hue, two, groups, onProfile, onEnter, onGro
     const fields = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>
     setBusy(true)
     setError('')
-    const problem = await run(fields)
+    const problem = await (async () => run(fields))().catch(failed)
     setBusy(false)
     if (problem) setError(problem)
+  }
+  const joinTheGroup = async (code: GroupCode) => {
+    const old = groups.find((g) => g.id === code.group)
+    // It never got in, so there is nothing to keep.
+    if (old) await onLeaveGroup(old)
+    await onGroup(await joinGroup(code))
+    onOpen(code.group)
   }
   const join = async (invite: Invite, replace?: MemberId) => {
     const result = await joinConversation(invite, replace)
@@ -157,11 +169,11 @@ export function Start({ first, name, hue, two, groups, onProfile, onEnter, onGro
         <div className="row">
           <button className="main" autoFocus disabled={busy} onClick={async () => {
             setBusy(true)
-            const old = groups.find((g) => g.id === step.code.group)
-            // It never got in, so there is nothing to keep.
-            if (old) await onLeaveGroup(old)
-            await onGroup(await joinGroup(step.code))
-            onOpen(step.code.group)
+            setError('')
+            try { await joinTheGroup(step.code) } catch (error) {
+              setError(failed(error))
+              setBusy(false)
+            }
           }}>Join</button>
           {backTo('join')}
         </div>

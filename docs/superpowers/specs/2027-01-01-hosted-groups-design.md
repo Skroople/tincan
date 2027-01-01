@@ -223,3 +223,14 @@ Groups stay marked as a beta until stage 4 is done.
 4. A host leaving ends the call.
 5. One shared screen at a time, up to 1080p60.
 6. No relay, so some networks will not be able to connect.
+
+## Changes approved with stage 2
+
+These replace what is written above where the two differ.
+
+1. Stage 2 has no helper program. Messages and files go through the connections that the app itself can make. The Go helper comes with the calls in stage 3.
+2. The upload limit setting comes with stage 4, when there is video to limit.
+3. Only the person who started the group sees its invite code and can remove people.
+4. On disk, texts, names, files and keys are encrypted. Times, sizes and random IDs are not, so the app can find messages without opening all of them.
+5. Someone who leaves a group keeps a place in it until the creator removes them.
+6. The public app uses the project owner's server as the meeting point. Another one can be entered under More options.

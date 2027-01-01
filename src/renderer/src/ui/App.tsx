@@ -34,7 +34,9 @@ export function App() {
       setSettings(saved)
       setKeyProblem(await window.tincan.setHotkeys(saved.hotkeys))
       if (account) setTwo(await Session.open(account, saved))
-      setGroups(await Promise.all(records.map((r) => GroupSession.open(r, saved))))
+      // One group that does not open must not keep the rest of the app closed.
+      const opened = await Promise.allSettled(records.map((r) => GroupSession.open(r, saved)))
+      setGroups(opened.flatMap((o) => (o.status === 'fulfilled' ? [o.value] : [])))
       setPlatform(info)
     })()
   }, [])

@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import type { GroupItem, GroupRecord } from '../shared/group'
 import { GroupStore } from '../src/main/group-store'
@@ -215,4 +216,22 @@ test('with another key the store starts empty and keeps the old one beside it', 
   const kept = readdirSync(dir).filter((name) => name.endsWith('.old'))
   expect(kept.some((name) => name.startsWith('groups.db') && statSync(join(dir, name)).size > 0)).toBe(true)
   expect(kept.some((name) => name.startsWith('group-files'))).toBe(true)
+})
+
+test('damaged entries are left out, and a damaged message can come again from the others', async () => {
+  const other = randomBytes(16).toString('base64url')
+  await store.save(record())
+  await store.save(record({ code: { ...record().code, group: other } }))
+  await store.put(group, [item('a'), item('b', { at: START + 1 })], true)
+  store.close()
+  const db = new DatabaseSync(join(dir, 'groups.db'))
+  db.prepare('UPDATE items SET body = ? WHERE id = ?').run(randomBytes(60), 'a')
+  db.prepare('UPDATE groups SET record = ? WHERE id = ?').run(randomBytes(60), other)
+  db.close()
+
+  store = open()
+  expect((await store.list()).map((r) => r.code.group)).toEqual([group])
+  expect(ids((await store.page(group, 0, 10)).items)).toEqual(['b'])
+  expect((await store.index(group, START / DAY)).map(([id]) => id)).toEqual(['b'])
+  expect(ids(await store.put(group, [item('a')], true))).toEqual(['a'])
 })

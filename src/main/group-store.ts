@@ -97,8 +97,9 @@ export class GroupStore implements GroupStorage {
   // ---- groups ----
 
   async list() {
-    return this.rows<{ id: string; record: Uint8Array }>('SELECT id, record FROM groups ORDER BY rowid')
-      .map(({ id, record }) => JSON.parse(this.unseal(record, `group:${id}`).toString()) as GroupRecord)
+    return this.rows<{ id: string; record: Uint8Array }>('SELECT id, record FROM groups ORDER BY rowid').flatMap(({ id, record }) => {
+      try { return [JSON.parse(this.unseal(record, `group:${id}`).toString()) as GroupRecord] } catch { return [] }
+    })
   }
   async save(record: GroupRecord) {
     const { group } = record.code
@@ -113,13 +114,19 @@ export class GroupStore implements GroupStorage {
       for (const table of ['items', 'files']) this.run(`DELETE FROM ${table} WHERE grp = ?`, group)
     })
     for (const name of this.writing.keys()) if (name.startsWith(group)) this.writing.delete(name)
-    await rm(join(this.files, group), { recursive: true, force: true })
+    await rm(join(this.files, group), { recursive: true, force: true, maxRetries: 5 })
   }
 
   // ---- messages ----
 
   private open(group: string, rows: Row[]): GroupItem[] {
-    return rows.map((row) => ({ ...row, body: this.unseal(row.body, `item:${group}:${row.id}`).toString() }))
+    return rows.flatMap((row) => {
+      try { return [{ ...row, body: this.unseal(row.body, `item:${group}:${row.id}`).toString() }] } catch {
+        // Damaged on the disk. Without the entry it comes again from the others.
+        this.run('DELETE FROM items WHERE grp = ? AND id = ?', group, row.id)
+        return []
+      }
+    })
   }
 
   async put(group: string, items: GroupItem[], sent: boolean) {

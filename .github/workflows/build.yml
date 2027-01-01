@@ -16,6 +16,10 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm test
+      - uses: actions/setup-go@v7
+        with: { go-version-file: helper/go.mod, cache-dependency-path: helper/go.sum }
+      - run: go vet ./... && go test ./...
+        working-directory: helper
 
   package:
     needs: check
