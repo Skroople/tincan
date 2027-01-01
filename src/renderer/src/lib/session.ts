@@ -1,7 +1,8 @@
 import type { Account, ScreenChoice, Settings } from '../../../../shared/app'
 import { otherMember, type Item, type MemberId } from '../../../../shared/protocol'
-import { defaultHue,
-  addWaiting, applyItems, emptyChat, openItems, setMessageState, toggled, type Chat, type Message, type MessageBody
+import {
+  LastSeen, addWaiting, applyItems, defaultHue, emptyChat, openItems, setMessageState, toggled, unreadCount,
+  type Chat, type ChatSource, type Message, type MessageBody, type SavedFile, type Upload
 } from './chat'
 import { Call, type CallSignal, type CallStats, type EndReason, type PeerState, type Phase } from './call'
 import { Connection, type Put } from './connection'
@@ -9,9 +10,9 @@ import { decryptJson, deriveKeys, encryptJson, itemContext, randomId } from './c
 import { playEffect, setEffects, stopLoop } from './effects'
 import { DirectTransfer, FileStore, fitsOnServer, type FileSignal, type Transfer } from './files'
 import { Mic, type MicLevel } from './mic'
+import { notify } from './notify'
 import { initialVoice, isMuted, micOpen, voice, type VoiceAction, type VoiceState } from './voice-state'
 
-export interface Upload { id: string; name: string; done: number; error?: string }
 export interface SessionState {
   me: MemberId
   connected: boolean
@@ -55,7 +56,7 @@ async function smootherVideo(screen: MediaStream, sourceId: string, { height }: 
 }
 
 /** Everything behind the main screen: chat, files and the call. The UI reads `state` and calls methods. */
-export class Session {
+export class Session implements ChatSource {
   state: SessionState
   /** Levels change many times a second, so they bypass `state`. */
   readonly levels = { mine: -100, theirs: -100 }
@@ -68,6 +69,7 @@ export class Session {
   private incoming = Promise.resolve()
   private outbox: Record<string, Put>
   private outboxKey: string
+  private last: LastSeen
   private output = { voice: new Audio(), sound: new Audio() }
   private playback: { shared: GainNode; stop(): void } | null = null
 
@@ -79,6 +81,7 @@ export class Session {
       phase: 'idle', voice: voice(initialVoice, { a: 'push-to-talk', on: settings.micMode === 'push-to-talk' }),
       peer: QUIET_PEER, stats: null, startedAt: null, camera: null, screen: null, notice: null
     }
+    this.last = new LastSeen(account.conversation, Date.now())
     const base = `${account.server}/c/${account.conversation}`
     this.files = new FileStore(base, account.memberToken, key)
     this.outboxKey = `outbox:${account.conversation}`
@@ -236,6 +239,14 @@ export class Session {
 
   get theirHue() { return this.state.chat.hues[otherMember(this.state.me)] ?? defaultHue(otherMember(this.state.me)) }
   get myHue() { return this.settings.hue ?? defaultHue(this.state.me) }
+  get unread() { return unreadCount(this.state.chat, this.state.me, this.last.at) }
+  seen() { if (this.last.look(this.state.chat)) this.set({}) }
+  nameOf(id: string) { return id === this.state.me ? this.settings.name : this.theirName ?? 'Them' }
+  hueOf(id: string) { return id === this.state.me ? this.myHue : this.theirHue }
+  get waitingNote() { return this.state.connected ? '' : 'Sends when you are back online' }
+  get empty() {
+    return `Nothing said yet. ${this.theirName ? `Write to ${this.theirName} below.` : 'Send the invite code from Settings, then write something for them to find.'}`
+  }
   get theirName() { return this.state.chat.names[otherMember(this.state.me)] ?? null }
 
   private announce(items: Item[]) {
@@ -248,9 +259,7 @@ export class Session {
   }
   private notify(title: string, body: string) {
     if (!this.settings.notifications) return
-    const note = new Notification(title, { body, silent: true, tag: 'tincan' })
-    note.onclick = () => void window.tincan.showWindow()
-    void window.tincan.askAttention()
+    notify('two', title, body)
   }
 
   // ---- files ----
@@ -273,7 +282,7 @@ export class Session {
     }
   }
   dismissUpload(id: string) { this.set({ uploads: this.state.uploads.filter((u) => u.id !== id) }) }
-  openFile(file: NonNullable<Message['file']>) { return this.files.open(file) }
+  openFile(file: SavedFile) { return this.files.open(file) }
 
   private sendDirect(file: File) {
     if (!this.state.online) {

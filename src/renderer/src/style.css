@@ -143,7 +143,7 @@ input.hue:active::-webkit-slider-thumb { scale: 1.15; }
 .message:hover, .message:focus-within { background: #1b1b1b; }
 .message[data-state='waiting'] .text { color: var(--soft); }
 .byline { display: flex; align-items: baseline; gap: 9px; }
-.byline strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--own); }
+.byline strong { --own: oklch(0.8 0.14 var(--own-hue)); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--own); }
 .byline time { color: var(--soft); font-size: 13px; font-variant-numeric: tabular-nums; }
 .text { max-width: 70ch; white-space: pre-wrap; overflow-wrap: anywhere; }
 .picture { display: block; max-width: 100%; height: auto; margin: 6px 0; padding: 0; border-radius: 14px; background: none; }

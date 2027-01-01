@@ -10,7 +10,7 @@ import { People, Person, Picture, colours } from './Room'
 import { ScreenPicker } from './ScreenPicker'
 import { SettingsPanel } from './SettingsPanel'
 import { Frame } from './Start'
-import { Transfers } from './Transfers'
+import { Transfers, Uploads } from './Transfers'
 
 interface Props {
   session: Session; settings: Settings; platform: PlatformInfo; keyProblem: string | null
@@ -96,9 +96,10 @@ export function Conversation(props: Props) {
         {update.state === 'download' && (
           <Banner text={`Version ${update.version} is out.`}><a href={update.url} target="_blank" rel="noreferrer">Open the download page</a></Banner>
         )}
-        <Messages session={session} state={state} name={settings.name} them={them} />
-        <Transfers session={session} state={state} them={them} />
-        <Composer session={session} state={state} them={them} />
+        <Messages chat={session} state={state} />
+        <Uploads chat={session} uploads={state.uploads} />
+        <Transfers session={session} transfers={state.transfers} them={them} />
+        <Composer chat={session} to={them} />
         {dropping && <div className="drop">Drop to send to {them}</div>}
       </section>
 

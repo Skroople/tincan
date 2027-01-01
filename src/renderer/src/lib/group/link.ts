@@ -32,3 +32,160 @@ export interface Rtc {
 }
 /** The most one message may take, in bytes. */
 export const MAX_MESSAGE_BYTES = 256 * 1024
+
+const SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.cloudflare.com:3478' }]
+const GATHER_MS = 2000
+const CONNECT_MS = 15_000
+/** A short break is normal on Wi-Fi. */
+const LOST_MS = 8000
+/** Little is handed to the browser at a time, so a picture does not wait behind much of a large file. */
+const FULL_BYTES = 1024 * 1024
+const LOW_BYTES = 256 * 1024
+
+const open = new Set<RTCPeerConnection>()
+// Tells the others at once when Tincan quits. Without it they notice after several seconds.
+globalThis.window?.addEventListener('pagehide', () => { for (const pc of open) pc.close() })
+
+/** Sends in order and waits while the connection is behind. */
+class Pipe {
+  private line: Promise<void> = Promise.resolve()
+  constructor(readonly channel: RTCDataChannel) {
+    channel.binaryType = 'arraybuffer'
+    channel.bufferedAmountLowThreshold = LOW_BYTES
+  }
+  send(data: string | ArrayBuffer) {
+    const { channel } = this
+    return (this.line = this.line.catch(() => {}).then(async () => {
+      if (channel.readyState === 'open' && channel.bufferedAmount > FULL_BYTES) {
+        await new Promise<void>((done) => {
+          channel.onbufferedamountlow = () => done()
+          channel.addEventListener('close', () => done(), { once: true })
+        })
+      }
+      // Throws when the connection is gone.
+      channel.send(data as string)
+    }))
+  }
+  get sent() { return this.line.catch(() => {}) }
+}
+
+class RtcLink implements Link {
+  readonly pc = new RTCPeerConnection({ iceServers: SERVERS })
+  // Both sides open the same two, so neither has to be announced.
+  private chat = new Pipe(this.pc.createDataChannel('chat', { negotiated: true, id: 1 }))
+  private files = new Pipe(this.pc.createDataChannel('files', { negotiated: true, id: 2 }))
+  private events: Parameters<Link['on']>[0] | null = null
+  private early: (() => void)[] = []
+  private over = false
+  private timer: ReturnType<typeof setTimeout> | undefined
+  private settle!: { ok(link: Link): void; no(error: Error): void }
+  readonly ready = new Promise<Link>((ok, no) => { this.settle = { ok, no } })
+
+  constructor() {
+    const { pc, chat, files } = this
+    open.add(pc)
+    this.ready.catch(() => {})
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'failed') this.end()
+      if (pc.connectionState === 'disconnected') this.wait(LOST_MS)
+      if (pc.connectionState === 'connected' && this.isOpen) clearTimeout(this.timer)
+    }
+    for (const { channel } of [chat, files]) {
+      channel.onclose = () => this.end()
+      channel.onopen = () => {
+        if (!this.isOpen) return
+        clearTimeout(this.timer)
+        this.settle.ok(this)
+      }
+    }
+    chat.channel.onmessage = ({ data }) => {
+      try {
+        if (typeof data !== 'string' || data.length > MAX_MESSAGE_BYTES) throw new Error('bad-message')
+        const message: unknown = JSON.parse(data)
+        this.give((to) => to.message(message))
+      } catch {
+        this.end()
+      }
+    }
+    files.channel.onmessage = ({ data }) => { if (data instanceof ArrayBuffer) this.give((to) => to.piece(data)) }
+  }
+
+  private get isOpen() { return [this.chat, this.files].every((p) => p.channel.readyState === 'open') }
+  private give(run: (to: Parameters<Link['on']>[0]) => void) {
+    if (this.events) run(this.events)
+    else this.early.push(() => run(this.events!))
+  }
+  on(events: Parameters<Link['on']>[0]) {
+    this.events = events
+    for (const run of this.early.splice(0)) run()
+  }
+
+  /** Gives up when nothing connects in that time. */
+  wait(ms: number) {
+    clearTimeout(this.timer)
+    this.timer = setTimeout(() => this.end(), ms)
+  }
+  end() {
+    if (this.over) return
+    this.drop()
+    this.settle.no(new Error('no-connection'))
+    this.give((to) => to.closed())
+  }
+  private drop() {
+    this.over = true
+    clearTimeout(this.timer)
+    open.delete(this.pc)
+    this.pc.close()
+  }
+
+  send(message: LinkMessage) { return this.chat.send(JSON.stringify(message)) }
+  sendPiece(piece: ArrayBuffer) { return this.files.send(piece) }
+  close() {
+    // The other side still gets what was sent, such as the list that removes it.
+    void this.chat.sent.then(() => {
+      if (this.over) return
+      for (const { channel } of [this.chat, this.files]) { channel.onclose = null; channel.close() }
+      setTimeout(() => { if (!this.over) this.drop() }, 500)
+    })
+  }
+
+  /** The description with all addresses, so that one message each way is enough. */
+  async describe() {
+    const { pc } = this
+    await pc.setLocalDescription()
+    await new Promise<void>((done) => {
+      const check = () => { if (pc.iceGatheringState === 'complete') done() }
+      pc.addEventListener('icegatheringstatechange', check)
+      check()
+      setTimeout(done, GATHER_MS)
+    })
+    return pc.localDescription!.sdp
+  }
+}
+
+export const webRtc: Rtc = {
+  async offer() {
+    const link = new RtcLink()
+    return {
+      sdp: await link.describe(),
+      cancel: () => link.end(),
+      accept: async (sdp) => {
+        link.wait(CONNECT_MS)
+        await link.pc.setRemoteDescription({ type: 'answer', sdp })
+        return link.ready
+      }
+    }
+  },
+  async answer(sdp) {
+    const link = new RtcLink()
+    try {
+      await link.pc.setRemoteDescription({ type: 'offer', sdp })
+      const answer = await link.describe()
+      link.wait(CONNECT_MS)
+      return { sdp: answer, link: link.ready }
+    } catch (error) {
+      link.end()
+      throw error
+    }
+  }
+}

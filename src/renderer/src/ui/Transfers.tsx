@@ -1,5 +1,6 @@
+import type { ChatSource, Upload } from '../lib/chat'
 import type { Transfer } from '../lib/files'
-import type { Session, SessionState } from '../lib/session'
+import type { Session } from '../lib/session'
 import { fileSize } from './Messages'
 
 function describe(t: Transfer, them: string) {
@@ -12,18 +13,28 @@ function describe(t: Transfer, them: string) {
   }
 }
 
-export function Transfers({ session, state, them }: { session: Session; state: SessionState; them: string }) {
-  if (!state.uploads.length && !state.transfers.length) return null
+/** Files being copied to where the chat keeps them. */
+export function Uploads({ chat, uploads }: { chat: ChatSource; uploads: Upload[] }) {
+  if (!uploads.length) return null
   return (
-    <ul className="transfers" aria-label="File transfers">
-      {state.uploads.map((u) => (
+    <ul className="transfers" aria-label="Files being sent">
+      {uploads.map((u) => (
         <li key={u.id}>
           <span className="file-name">{u.name}</span>
           <span className="note">{u.error ?? `Uploading, ${Math.round(u.done * 100)}%`}</span>
-          {u.error ? <button className="quiet" onClick={() => session.dismissUpload(u.id)}>Dismiss</button> : <progress value={u.done} />}
+          {u.error ? <button className="quiet" onClick={() => chat.dismissUpload(u.id)}>Dismiss</button> : <progress value={u.done} />}
         </li>
       ))}
-      {state.transfers.map((t) => (
+    </ul>
+  )
+}
+
+/** Large files of a two-person chat, which go straight to the other computer. */
+export function Transfers({ session, transfers, them }: { session: Session; transfers: Transfer[]; them: string }) {
+  if (!transfers.length) return null
+  return (
+    <ul className="transfers" aria-label="File transfers">
+      {transfers.map((t) => (
         <li key={t.id}>
           <span className="file-name">{t.name}</span>
           <span className="note">{describe(t, them)}</span>

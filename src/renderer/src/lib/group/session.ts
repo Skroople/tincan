@@ -1,0 +1,245 @@
+import type { Settings } from '../../../../../shared/app'
+import type { GroupItem, GroupRecord } from '../../../../../shared/group'
+import {
+  LastSeen, applyItems, emptyChat, newest, placeHue, toggled, unreadCount,
+  type AnyFile, type Chat, type ChatSource, type Message, type MessageBody, type OpenItem, type Upload
+} from '../chat'
+import { randomId } from '../crypto'
+import { playEffect } from '../effects'
+import { notify } from '../notify'
+import { GroupFiles, groupFile, type FileProgress } from './files'
+import { webRtc } from './link'
+import { openMeeting } from './meeting'
+import { GroupNode, type NodeState, type NodeTools } from './node'
+
+export interface GroupState extends NodeState {
+  me: string
+  chat: Chat
+  loaded: boolean
+  uploads: Upload[]
+  files: Record<string, FileProgress>
+  notice: string | null
+  autoHost: boolean
+}
+
+const PAGE = 100
+const SHOWN = 300
+const FILE_PROBLEMS: Record<string, string> = {
+  'too-big': 'Files in groups can be up to 2 GB.', 'no-space': 'This is larger than the space for group files.'
+}
+
+/** Everything behind one group's screen. The same as `Session` for a two-person chat. */
+export class GroupSession implements ChatSource {
+  state: GroupState
+  private listeners = new Set<() => void>()
+  private node: GroupNode
+  private files: GroupFiles
+  private last: LastSeen
+  private arrived: GroupItem[] = []
+  private telling: ReturnType<typeof setTimeout> | undefined
+  private naming = false
+  readonly waitingNote = 'Sends when someone is hosting'
+
+  private constructor(public record: GroupRecord, private settings: Settings, private tools: NodeTools) {
+    this.state = {
+      me: record.me, chat: emptyChat, loaded: false, uploads: [], files: {}, notice: null, autoHost: record.autoHost,
+      phase: record.removed ? 'removed' : 'offline', host: null, online: [], roster: record.roster
+    }
+    this.last = new LastSeen(this.id, (tools.now ?? Date.now)() + record.clock)
+    this.node = new GroupNode(record, tools, {
+      state: (s) => { this.set(s); void this.saveProfile() },
+      items: (items, sent) => this.received(items, sent),
+      record: (next) => { this.record = next; this.set({ autoHost: next.autoHost }) }
+    })
+    this.files = new GroupFiles(this.node, tools.store, this.id,
+      (id, progress) => this.set({ files: { ...this.state.files, [id]: progress } }))
+  }
+
+  static async open(record: GroupRecord, settings: Settings,
+    tools: NodeTools = { store: window.tincan.groups, meeting: openMeeting, rtc: webRtc }) {
+    const session = new GroupSession(record, settings, tools)
+    await session.load(0)
+    session.node.start()
+    window.addEventListener('pagehide', session.close)
+    return session
+  }
+
+  close = () => {
+    window.removeEventListener('pagehide', this.close)
+    clearTimeout(this.telling)
+    this.node.close()
+    this.files.close()
+  }
+  /** Deletes the group from this PC. */
+  async leave() {
+    this.close()
+    this.last.forget()
+    await this.tools.store.leave(this.id)
+  }
+
+  get id() { return this.record.code.group }
+  get name() { return this.state.roster?.name ?? 'New group' }
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
+  private set(change: Partial<GroupState>) {
+    this.state = { ...this.state, ...change }
+    this.listeners.forEach((l) => l())
+  }
+  notice(text: string | null) { this.set({ notice: text }) }
+
+  // ---- hosting and members ----
+
+  host() { return this.node.host() }
+  stopHosting() { this.node.stopHosting() }
+  setAutoHost(on: boolean) { return this.node.setAutoHost(on) }
+  remove(member: string) { return this.node.remove(member) }
+
+  nameOf(id: string) { return id === this.state.me ? this.settings.name : this.state.chat.names[id] ?? 'New member' }
+  hueOf(id: string) {
+    const { roster } = this.state
+    const chosen = id === this.state.me ? this.settings.hue : this.state.chat.hues[id]
+    return chosen ?? placeHue(roster ? [...roster.members, ...roster.removed].indexOf(id) : 0)
+  }
+
+  applySettings(settings: Settings) {
+    this.settings = settings
+    void this.saveProfile()
+    this.set({})
+  }
+  /** Tells the group the name and colour from the settings when it has others. */
+  private async saveProfile() {
+    const { me, roster, loaded, phase, chat } = this.state
+    const { name, hue } = this.settings
+    if (this.naming || !loaded || phase === 'removed' || !roster?.members.includes(me)) return
+    if (chat.names[me] === name && (chat.hues[me] ?? null) === hue) return
+    this.naming = true
+    const saved = await this.write({ kind: 'profile', body: JSON.stringify({ name, hue }) })
+    this.naming = false
+    // The settings may have changed meanwhile.
+    if (saved) void this.saveProfile()
+  }
+
+  // ---- chat ----
+
+  get empty() {
+    const { phase, roster } = this.state
+    if (!roster) return ''
+    if (roster.members.length > 1) return 'Nothing said yet.'
+    return phase === 'removed' ? '' : 'Nothing said yet. Send the invite code from Group settings to your friends.'
+  }
+  get unread() { return unreadCount(this.state.chat, this.state.me, this.last.at) }
+  seen() { if (this.last.look(this.state.chat)) this.set({}) }
+
+  private async load(before: number) {
+    const { store } = this.tools
+    const { items, more } = await store.page(this.id, before, PAGE)
+    const unsent = new Set((await store.unsent(this.id)).map((i) => i.id))
+    this.set({ loaded: true, chat: applyItems(this.state.chat, items.map((i) => openItem(i, unsent.has(i.id))), { history: true, more }) })
+    for (const item of items) this.sawFile(item, false)
+  }
+  async older() {
+    const { messages } = this.state.chat
+    if (messages.length) await this.load(Math.min(...messages.map((m) => m.at)))
+  }
+
+  private received(items: GroupItem[], sent: boolean) {
+    const { chat, me } = this.state
+    const known = new Map(chat.messages.map((m) => [m.id, m]))
+    const opened = items.map((i) => openItem(i, !sent && known.get(i.id)?.state !== 'sent'))
+    this.set({ chat: newest(applyItems(chat, opened), Math.max(SHOWN, chat.messages.length)) })
+    for (const item of items) this.sawFile(item, item.author !== me)
+    this.arrived.push(...items.filter((i) => i.kind === 'msg' && i.author !== me && i.v === 1 && i.at > this.last.at))
+    // Many messages can arrive at once after being away. They make one notification.
+    if (this.arrived.length) this.telling ??= setTimeout(() => this.announce(), 300)
+  }
+  private announce() {
+    this.telling = undefined
+    const items = this.arrived.splice(0)
+    if (document.hasFocus()) return
+    playEffect('message')
+    if (!this.settings.notifications) return
+    const one = new Set(items.map((i) => i.author)).size === 1 ? this.nameOf(items[0].author) : null
+    notify(this.id, this.name, items.length === 1 ? `${one} sent a message` : one ? `${one} sent ${items.length} messages` : `${items.length} new messages`)
+  }
+
+  private async write(draft: Parameters<GroupNode['write']>[0]) {
+    try {
+      await this.node.write(draft)
+      return true
+    } catch {
+      return false // Only after being removed, where the screen already says so.
+    }
+  }
+  private async put(body: MessageBody, id?: string) { await this.write({ kind: 'msg', body: JSON.stringify(body), id }) }
+  send(text: string) { return this.put({ text }) }
+  edit(message: Message, text: string) { return this.put({ text, file: message.file }, message.id) }
+  /** Nothing fails for good in a group: what is not sent waits. */
+  async retrySend() {}
+  async react(message: Message, emoji: string) {
+    const { me, chat } = this.state
+    await this.write({ kind: 'react', target: message.id, body: JSON.stringify(toggled(chat.reactions[message.id]?.[me] ?? [], emoji)) })
+  }
+
+  // ---- files ----
+
+  private sawFile(item: GroupItem, fresh: boolean) {
+    const file = groupFile(item)
+    if (file) void this.files.seen(item, file, fresh)
+  }
+
+  async sendFile(file: File) {
+    const upload: Upload = { id: randomId(), name: file.name, done: 0 }
+    const update = (change: Partial<Upload>) =>
+      this.set({ uploads: this.state.uploads.map((u) => (u.id === upload.id ? { ...u, ...change } : u)) })
+    this.set({ uploads: [...this.state.uploads, upload] })
+    try {
+      const saved = await this.files.add(file, (done) => update({ done: done / file.size }))
+      this.dismissUpload(upload.id)
+      await this.put({ text: '', file: saved })
+    } catch (error) {
+      // Errors of the main process arrive with its name for the call in front.
+      const known = Object.keys(FILE_PROBLEMS).find((k) => (error as Error).message.includes(k))
+      update({ error: known ? FILE_PROBLEMS[known] : 'This file could not be read or saved.' })
+    }
+  }
+  dismissUpload(id: string) { this.set({ uploads: this.state.uploads.filter((u) => u.id !== id) }) }
+
+  openFile(file: AnyFile) { return this.files.open(file as Parameters<GroupFiles['open']>[0]) }
+  fileState(message: Message) {
+    const { files, host, online } = this.state
+    const progress = files[message.file!.id] ?? { state: 'remote' as const, done: 0 }
+    // The host can pass it on when the person who sent it is not there.
+    const from = progress.state === 'remote' && !online.includes(message.author) && host ? host : message.author
+    return { ...progress, from: this.nameOf(from) }
+  }
+  async saveFile(message: Message) {
+    const file = message.file as Parameters<GroupFiles['open']>[0]
+    const saving = await window.tincan.startSaving(file.name)
+    if (!saving) return
+    try {
+      await this.files.load(message, file)
+      for await (const chunk of this.files.read(file)) await window.tincan.write(saving, chunk)
+      await window.tincan.finishSaving(saving)
+      playEffect('done')
+    } catch (error) {
+      await window.tincan.cancelSaving(saving)
+      if ((error as Error).message !== 'away') this.notice(`${file.name} could not be saved.`)
+    }
+  }
+}
+
+/** Members are trusted with the chat, not with the app: a value of another form than expected is not used. */
+function openItem(item: GroupItem, waiting: boolean): OpenItem {
+  return { item: { ...item, editedAt: item.v > 1 && item.kind === 'msg' ? item.at : null }, value: readValue(item), waiting: waiting && item.v === 1 }
+}
+function readValue(item: GroupItem): unknown {
+  let value: unknown
+  try { value = JSON.parse(item.body) } catch { return null }
+  if (item.kind === 'react') return Array.isArray(value) ? value.filter((e) => typeof e === 'string' && e.length <= 16).slice(0, 50) : []
+  const { text, name, hue } = (value ?? {}) as Record<string, unknown>
+  if (item.kind === 'profile') return typeof name === 'string' && name.trim() ? { name: name.trim().slice(0, 32), hue } : null
+  return typeof text === 'string' ? { text, file: groupFile(item) ?? undefined } : null
+}

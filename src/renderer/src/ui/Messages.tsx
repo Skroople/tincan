@@ -1,8 +1,7 @@
 import { ArrowDownToLine, FileIcon, Pencil, SmilePlus } from 'lucide-react'
-import { type SyntheticEvent, Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { reactionList, type Message, type SavedFile } from '../lib/chat'
+import { type CSSProperties, type SyntheticEvent, Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { reactionList, type ChatSource, type Message } from '../lib/chat'
 import { isPicture } from '../lib/files'
-import type { Session, SessionState } from '../lib/session'
 
 const GROUP_MS = 5 * 60 * 1000
 const QUICK = ['👍', '❤️', '😂', '😮', '😢', '🔥', '🎉', '👀']
@@ -17,7 +16,8 @@ export function fileSize(bytes: number) {
   return `${step && value < 10 ? value.toFixed(1) : Math.round(value)} ${units[step]}`
 }
 
-export function Messages({ session, state, name, them }: { session: Session; state: SessionState; name: string; them: string }) {
+/** `state` is the chat's state at this moment. It is separate so that React sees it change. */
+export function Messages({ chat, state }: { chat: ChatSource; state: ChatSource['state'] }) {
   const { messages, hasOlder } = state.chat
   const list = useRef<HTMLDivElement>(null)
   const atEnd = useRef(true)
@@ -45,12 +45,12 @@ export function Messages({ session, state, name, them }: { session: Session; sta
   }, [])
   useEffect(() => {
     const editLast = () => {
-      const last = session.state.chat.messages.findLast((m) => m.author === session.state.me && m.text)
+      const last = chat.state.chat.messages.findLast((m) => m.author === chat.state.me && m.text)
       if (last) setEditing(last.id)
     }
     window.addEventListener('edit-last', editLast)
     return () => window.removeEventListener('edit-last', editLast)
-  }, [session])
+  }, [chat])
 
   return (
     <div className="messages" ref={list} tabIndex={0} role="log" aria-label="Messages" onScroll={(e) => {
@@ -60,10 +60,8 @@ export function Messages({ session, state, name, them }: { session: Session; sta
       atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight < 40
     }}>
       <div className="column">
-        {hasOlder && <button className="quiet older" onClick={() => session.older()}>Show older messages</button>}
-        {state.loaded && !messages.length && (
-          <p className="empty">Nothing said yet. {session.theirName ? `Write to ${them} below.` : 'Send the invite code from Settings, then write something for them to find.'}</p>
-        )}
+        {hasOlder && <button className="quiet older" onClick={() => chat.older()}>Show older messages</button>}
+        {state.loaded && !messages.length && <p className="empty">{chat.empty}</p>}
         {messages.map((m, i) => {
           const before = messages[i - 1]
           const newDay = !before || day(before.at) !== day(m.at)
@@ -71,7 +69,7 @@ export function Messages({ session, state, name, them }: { session: Session; sta
           return (
             <Fragment key={m.id}>
               {newDay && <h2 className="day">{day(m.at)}</h2>}
-              <MessageRow session={session} state={state} message={m} lead={lead} fresh={m.at > openedAt} author={m.author === state.me ? name : them}
+              <MessageRow chat={chat} state={state} message={m} lead={lead} fresh={m.at > openedAt}
                 editing={editing === m.id} onEdit={(on) => {
                   setEditing(on ? m.id : null)
                   if (!on) document.querySelector<HTMLElement>('.composer textarea')?.focus()
@@ -84,23 +82,23 @@ export function Messages({ session, state, name, them }: { session: Session; sta
   )
 }
 
-function MessageRow({ session, state, message: m, lead, fresh, author, editing, onEdit }: {
-  session: Session; state: SessionState; message: Message; lead: boolean; fresh: boolean; author: string; editing: boolean; onEdit(on: boolean): void
+function MessageRow({ chat, state, message: m, lead, fresh, editing, onEdit }: {
+  chat: ChatSource; state: ChatSource['state']; message: Message; lead: boolean; fresh: boolean; editing: boolean; onEdit(on: boolean): void
 }) {
   const [picking, setPicking] = useState(false)
   const mine = m.author === state.me
   const reactions = reactionList(state.chat, m.id, state.me)
-  const react = (emoji: string) => { setPicking(false); void session.react(m, emoji) }
+  const react = (emoji: string) => { setPicking(false); void chat.react(m, emoji) }
 
   return (
     <article className="message" data-lead={lead} data-fresh={fresh} data-state={m.state} onKeyDown={(e) => { if (e.key === 'Escape') setPicking(false) }}>
-      {lead && <div className="byline"><strong className={mine ? 'you' : 'them'}>{author}</strong><time>{clock(m.at)}</time></div>}
+      {lead && <div className="byline"><strong style={{ '--own-hue': chat.hueOf(m.author) } as CSSProperties}>{chat.nameOf(m.author)}</strong><time>{clock(m.at)}</time></div>}
       {m.unreadable ? <p className="problem">This message could not be decrypted.</p>
-        : editing ? <EditBox message={m} onDone={(text) => { onEdit(false); if (text && text !== m.text) void session.edit(m, text) }} />
+        : editing ? <EditBox message={m} onDone={(text) => { onEdit(false); if (text && text !== m.text) void chat.edit(m, text) }} />
           : m.text && <p className="text"><Linked text={m.text} />{m.edited && <span className="note"> edited</span>}</p>}
-      {m.file && <Attachment session={session} file={m.file} />}
-      {m.state === 'waiting' && !state.connected && <p className="note">Sends when you are back online</p>}
-      {m.state === 'failed' && <p className="problem">Not sent. <button className="link" onClick={() => void session.retrySend(m)}>Try again</button></p>}
+      {m.file && <Attachment key={m.file.id} chat={chat} state={state} message={m} />}
+      {m.state === 'waiting' && chat.waitingNote && <p className="note">{chat.waitingNote}</p>}
+      {m.state === 'failed' && <p className="problem">Not sent. <button className="link" onClick={() => void chat.retrySend(m)}>Try again</button></p>}
       {reactions.length > 0 && (
         <div className="reactions">
           {reactions.map((r) => (
@@ -155,7 +153,10 @@ function save(blob: Blob, name: string) {
 /** An SVG without a size of its own would be drawn 0 wide. */
 const giveWidth = (e: SyntheticEvent<HTMLImageElement>) => { e.currentTarget.width ||= e.currentTarget.naturalWidth }
 
-function Attachment({ session, file }: { session: Session; file: SavedFile }) {
+function Attachment({ chat, state, message }: { chat: ChatSource; state: ChatSource['state']; message: Message }) {
+  const file = message.file!
+  const where = chat.fileState?.(message)
+  const here = !where || where.state === 'here'
   const [url, setUrl] = useState('')
   const [problem, setProblem] = useState('')
   const [busy, setBusy] = useState(false)
@@ -164,16 +165,17 @@ function Attachment({ session, file }: { session: Session; file: SavedFile }) {
   const picture = isPicture(file) && !broken
 
   useEffect(() => {
-    if (!picture) return
+    if (!picture || !here) return
     let made = ''
     let gone = false
-    session.openFile(file).then((blob) => { if (!gone) setUrl((made = URL.createObjectURL(blob))) }, (e: Error) => setProblem(e.message))
+    chat.openFile(file).then((blob) => { if (!gone) setUrl((made = URL.createObjectURL(blob))) }, (e: Error) => setProblem(e.message))
     return () => { gone = true; if (made) URL.revokeObjectURL(made) }
-  }, [file.id])
+  }, [here])
 
   const download = async () => {
     setBusy(true)
-    await session.openFile(file).then((blob) => save(blob, file.name), (e: Error) => setProblem(e.message))
+    if (chat.saveFile) await chat.saveFile(message)
+    else await chat.openFile(file).then((blob) => save(blob, file.name), (e: Error) => setProblem(e.message))
     setBusy(false)
   }
   if (picture && url) {
@@ -187,13 +189,20 @@ function Attachment({ session, file }: { session: Session; file: SavedFile }) {
       </>
     )
   }
-  if (picture && !problem) return <div className="picture-loading" role="status">Loading picture</div>
+  if (picture && !problem && (here || (where.state === 'loading' && !busy))) return <div className="picture-loading" role="status">Loading picture</div>
+  const note = problem
+    || (here ? fileSize(file.size)
+      : where.state === 'remote' ? `${fileSize(file.size)}, on ${where.from}'s computer`
+        : where.state === 'loading' ? `${fileSize(where.done)} of ${fileSize(file.size)}`
+          : where.state === 'failed' ? 'Could not be loaded. The space for group files may be full.'
+            : message.author === state.me ? 'No longer on this computer' : `Available when ${where.from} is online`)
   return (
     <div className="file">
       <FileIcon size={20} aria-hidden="true" />
       <span className="file-name">{file.name}</span>
-      <span className="note">{problem || fileSize(file.size)}</span>
-      {!problem && !picture && <button disabled={busy} onClick={download}><ArrowDownToLine size={17} />{busy ? 'Loading' : 'Save'}</button>}
+      <span className="note">{note}</span>
+      {where?.state === 'loading' && <progress value={where.done} max={file.size} aria-label={`Loading ${file.name}`} />}
+      {!problem && !(picture && here) && where?.state !== 'away' && <button disabled={busy} onClick={download}><ArrowDownToLine size={17} />{busy ? 'Loading' : 'Save'}</button>}
     </div>
   )
 }
