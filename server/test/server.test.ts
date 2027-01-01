@@ -1,30 +1,17 @@
-import { spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import type { ClientMessage, ServerMessage } from '../../shared/protocol'
+import { startServer } from './dev-server'
 
 const PORT = 8799
 const URL_ = `http://127.0.0.1:${PORT}`
 const token = (bytes = 32) => randomBytes(bytes).toString('base64url')
-let wrangler: ChildProcess
+let server: { stop(): void }
 
 beforeAll(async () => {
-  wrangler = spawn(process.execPath, [
-    'node_modules/wrangler/bin/wrangler.js', 'dev', '-c', 'server/wrangler.jsonc', '--port', String(PORT),
-    '--persist-to', mkdtempSync(join(tmpdir(), 'tincan-')),
-    '--var', 'SETUP_KEY:test-setup', '--var', 'FILE_BUDGET:3000', '--var', 'RELAY_BUDGET:1000',
-    '--var', 'TURN_KEY_ID:x', '--var', 'TURN_KEY_TOKEN:x'
-  ], { stdio: ['pipe', 'pipe', 'pipe'] })
-  for (let i = 0; i < 120; i++) {
-    if (await fetch(URL_).then(() => true, () => false)) return
-    await new Promise((r) => setTimeout(r, 500))
-  }
-  throw new Error('server did not start')
+  server = await startServer(PORT, { SETUP_KEY: 'test-setup', FILE_BUDGET: '3000', RELAY_BUDGET: '1000', TURN_KEY_ID: 'x', TURN_KEY_TOKEN: 'x' })
 }, 70_000)
-afterAll(() => { wrangler.kill() })
+afterAll(() => server?.stop())
 
 const post = (path: string, body: unknown, headers = {}) =>
   fetch(URL_ + path, { method: 'POST', body: JSON.stringify(body), headers })

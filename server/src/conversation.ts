@@ -1,4 +1,5 @@
 import { DurableObject } from 'cloudflare:workers'
+import type { Meeting } from './meeting'
 import {
   CHUNK_BYTES, CHUNK_OVERHEAD, FILE_BUDGET_BYTES, HISTORY_PAGE, MAX_BODY_CHARS,
   MAX_FILE_CHUNKS, MAX_SIGNAL_CHARS, RELAY_BUDGET_BYTES, otherMember, profileId, reactionId,
@@ -7,6 +8,10 @@ import {
 
 export interface Env {
   CONVERSATION: DurableObjectNamespace<Conversation>
+  MEETING: DurableObjectNamespace<Meeting>
+  /** "off" switches groups off for everyone and leaves two-person chats on. */
+  GROUPS?: string
+  LIMIT?: RateLimit
   SETUP_KEY: string
   TURN_KEY_ID?: string
   TURN_KEY_TOKEN?: string

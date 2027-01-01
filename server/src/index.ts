@@ -1,5 +1,7 @@
+import { MEETING_CLOSED } from '../../shared/group'
 import { Conversation, type Env } from './conversation'
-export { Conversation }
+import { Meeting, closedWith } from './meeting'
+export { Conversation, Meeting }
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -13,8 +15,19 @@ async function sameSecret(a: string, b: string) {
   return crypto.subtle.timingSafeEqual(await hash(a), await hash(b))
 }
 
+/** Where PCs of a group find each other. See meeting.ts. */
+async function meet(request: Request, env: Env, group: string) {
+  if (request.headers.get('Upgrade') !== 'websocket') return new Response('WebSocket only', { status: 426 })
+  if (env.GROUPS === 'off') return closedWith(MEETING_CLOSED.off)
+  const limit = await env.LIMIT?.limit({ key: request.headers.get('CF-Connecting-IP') ?? '' })
+  if (limit && !limit.success) return closedWith(MEETING_CLOSED.busy)
+  return env.MEETING.get(env.MEETING.idFromName(group)).fetch(request)
+}
+
 async function route(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url)
+  const group = url.pathname.match(/^\/g\/([A-Za-z0-9_-]{22})\/ws$/)
+  if (group && /^(host|guest)$/.test(url.searchParams.get('as') ?? '')) return meet(request, env, group[1])
   const match = url.pathname.match(/^\/c\/([A-Za-z0-9_-]{22})(\/.*)?$/)
   if (!match) return new Response('Not found', { status: 404 })
 

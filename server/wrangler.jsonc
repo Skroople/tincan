@@ -3,8 +3,16 @@
   "name": "tincan",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
-  "durable_objects": { "bindings": [{ "name": "CONVERSATION", "class_name": "Conversation" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Conversation"] }],
+  "durable_objects": { "bindings": [{ "name": "CONVERSATION", "class_name": "Conversation" }, { "name": "MEETING", "class_name": "Meeting" }] },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Conversation"] },
+    // Meeting stores nothing, but the free plan accepts only this kind of class.
+    { "tag": "v2", "new_sqlite_classes": ["Meeting"] }
+  ],
+  // "off" switches groups off for everyone who uses this server. Two-person chats stay on.
+  "vars": { "GROUPS": "on" },
+  // New group connections from one IP address.
+  "ratelimits": [{ "name": "LIMIT", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } }],
   "observability": { "enabled": false }
   // Secrets, set with `wrangler secret put`: SETUP_KEY, and optionally TURN_KEY_ID and TURN_KEY_TOKEN.
 }
