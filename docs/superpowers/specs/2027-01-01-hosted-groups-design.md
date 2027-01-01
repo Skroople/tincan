@@ -164,7 +164,7 @@ The Room look stays: black, tiles, chat beside them, and colour only as a thin o
   - one server setting turns groups off at once, leaving your own chat on.
 - Anyone can run their own meeting point and set its address in the app, because the server code is public.
 
-It is unclear from Cloudflare's pages whether keep-alive messages count as requests. Today's app sends one every 20 seconds, which is 4,320 a day per PC. If each one counts, about 23 PCs connected all day would use up the limit. This gets measured before groups open to the public, and decides how often the host sends them.
+It is unclear from Cloudflare's pages whether keep-alive messages count as requests, and the account's statistics do not show what counts against the limit. So the design assumes that each one counts. Today's app sends one every 20 seconds, which is 4,320 a day per PC. At that rate about 23 PCs connected all day would use up the limit. A test finds the longest interval that keeps a connection open, and the host uses that one.
 
 ## Parts
 
@@ -188,7 +188,7 @@ These can change the design, so they come before any screens:
 2. **Load on the host.** Passing 1080p60 to 5 viewers while a game runs.
 3. **Two sizes at once.** Whether the graphics card can encode both, and how much it costs the person sharing.
 4. **Windows Firewall.** Whether the helper program causes a warning, and whether connections still work if the person presses Cancel.
-5. **Keep-alive counting** on Cloudflare.
+5. **Keep-alive interval.** How rarely a waiting host can send one before Cloudflare or a router drops the connection.
 
 If test 1 fails on common networks, hosting needs a relay or router setup, and this design comes back to you.
 
