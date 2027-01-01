@@ -426,6 +426,7 @@ export class GroupNode {
         const online = m.ids.filter((id) => this.roster?.members.includes(id))
         await this.setClock(m.now - (this.tools.now ?? Date.now)())
         this.set({ online })
+        this.files?.links() // The host may be able to get a file now that it could not get before.
         if (this.greeted === link) return
         this.greeted = link
         await this.sendUnsent()
