@@ -1,0 +1,9 @@
+{
+  // A throwaway Worker that measures how long a quiet connection lives. Delete it after the test.
+  "name": "tincan-keepalive-test",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "durable_objects": { "bindings": [{ "name": "QUIET", "class_name": "Quiet" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Quiet"] }],
+  "observability": { "enabled": false }
+}

@@ -1,0 +1,153 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Tincan measurement</title>
+<style>body { margin: 0; background: #000; color: #fff; font: 14px sans-serif } canvas { display: block; width: 100vw; height: 100vh }</style>
+<canvas width="1920" height="1080"></canvas>
+<script type="module">
+const query = new URLSearchParams(location.search)
+const mode = query.get('mode'), seconds = Number(query.get('seconds')), codecs = query.get('codec').split(',')
+const relay = 'http://127.0.0.1:8899'
+const canvas = document.querySelector('canvas')
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
+
+/** A detailed picture that moves all the time, like a game being shared. */
+function movingPicture() {
+  const g = canvas.getContext('2d')
+  const tile = new OffscreenCanvas(512, 512), t = tile.getContext('2d')
+  for (let i = 0; i < 1500; i++) {
+    t.fillStyle = `hsl(${Math.random() * 360} 60% ${20 + Math.random() * 50}%)`
+    t.fillRect(Math.random() * 512, Math.random() * 512, 4 + Math.random() * 40, 4 + Math.random() * 40)
+  }
+  const pattern = g.createPattern(tile, 'repeat')
+  setInterval(() => {
+    const shift = performance.now() / 4
+    g.setTransform(1, 0, 0, 1, -shift % 512, -(shift / 2) % 512)
+    g.fillStyle = pattern
+    g.fillRect(0, 0, 2432, 1592)
+    g.setTransform(1, 0, 0, 1, 0, 0)
+    g.fillStyle = '#fff'
+    g.font = '80px sans-serif'
+    g.fillText(Math.round(performance.now()), 60, 120)
+  }, 1000 / 60)
+  return canvas.captureStream(60).getVideoTracks()[0]
+}
+
+async function ask(pc, path) {
+  await pc.setLocalDescription()
+  while (pc.iceGatheringState !== 'complete') await sleep(20)
+  const response = await fetch(relay + path, { method: 'POST', body: JSON.stringify(pc.localDescription) })
+  if (!response.ok) throw new Error(await response.text())
+  await pc.setRemoteDescription(await response.json())
+}
+
+const only = (codec) => RTCRtpReceiver.getCapabilities('video').codecs.filter((c) => c.mimeType === `video/${codec}`)
+const LARGE = { maxBitrate: 12e6, maxFramerate: 60 }, SMALL = { maxBitrate: 3e6, maxFramerate: 30, scaleResolutionDownBy: 1.5 }
+
+async function publish(id, track, codec, sendEncodings) {
+  const pc = new RTCPeerConnection()
+  const line = pc.addTransceiver(track, { direction: 'sendonly', sendEncodings })
+  line.setCodecPreferences(only(codec))
+  await ask(pc, `/publish?id=${id}`)
+  return pc
+}
+
+async function watch(of, size, codec) {
+  const pc = new RTCPeerConnection()
+  pc.addTransceiver('video', { direction: 'recvonly' }).setCodecPreferences(only(codec))
+  const video = document.createElement('video')
+  video.muted = true
+  pc.ontrack = (e) => { video.srcObject = new MediaStream([e.track]); void video.play() }
+  await ask(pc, `/watch?id=viewer-${size}&of=${of}&size=${size}`)
+  return pc
+}
+
+const stats = async (pc, type) => [...(await pc.getStats()).values()].filter((s) => s.type === type && s.kind === 'video')
+const median = (list) => list.toSorted((a, b) => a - b)[Math.floor(list.length / 2)] ?? 0
+
+async function encode() {
+  const track = movingPicture()
+  track.contentHint = 'motion'
+  const microphone = await navigator.mediaDevices.getUserMedia({ audio: true })
+  for (const codec of codecs) {
+    const senders = {}, id = `${mode}-${codec}`
+    const from = (size) => mode === 'simulcast' ? id : `${id}-${size}`
+    try {
+      if (mode === 'simulcast') {
+        senders.h = senders.l = await publish(id, track, codec, [{ rid: 'h', ...LARGE }, { rid: 'l', ...SMALL }])
+      } else if (mode === 'single') {
+        senders.h = await publish(from('h'), track, codec, [LARGE])
+      } else {
+        senders.h = await publish(from('h'), track.clone(), codec, [LARGE])
+        senders.l = await publish(from('l'), track.clone(), codec, [SMALL])
+      }
+      const sizes = Object.keys(senders), viewers = {}, seen = { h: [], l: [] }
+      for (const size of sizes) viewers[size] = await watch(from(size), size, codec)
+      await sleep(4000) // let the bitrate settle
+      for (let i = 0; i < seconds; i++) {
+        await sleep(1000)
+        for (const size of sizes) {
+          const out = (await stats(senders[size], 'outbound-rtp')).find((s) => mode !== 'simulcast' || s.rid === size)
+          if (!out) throw new Error(`nothing is sent in size ${size}`)
+          const [into] = await stats(viewers[size], 'inbound-rtp')
+          seen[size].push({ out, into })
+        }
+      }
+      for (const size of sizes) {
+        const list = seen[size], { out, into } = list.at(-1), first = list[0].out
+        const mbps = (out.bytesSent - first.bytesSent) * 8 / (out.timestamp - first.timestamp) / 1000
+        console.log([`${mode} ${codec} ${size}:`, out.encoderImplementation, `hardware=${out.powerEfficientEncoder}`,
+          `${out.frameWidth}x${out.frameHeight}`, `${median(list.map((s) => s.out.framesPerSecond ?? 0))} fps`, `${mbps.toFixed(1)} of ${(out.targetBitrate / 1e6).toFixed(1)} Mbps`,
+          `limited by ${out.qualityLimitationReason}`, `encode ${(1000 * out.totalEncodeTime / out.framesEncoded).toFixed(1)} ms`, '| viewer',
+          `${into?.frameWidth}x${into?.frameHeight}`, `${median(list.map((s) => s.into?.framesPerSecond ?? 0))} fps`,
+          `decoder ${into?.decoderImplementation}`, `freezes ${into?.freezeCount}`].join(' '))
+      }
+      for (const pc of new Set([...Object.values(senders), ...Object.values(viewers)])) pc.close()
+    } catch (error) { console.log(`${mode} ${codec}: ${error.message}`) }
+    await sleep(500)
+  }
+  microphone.getTracks().forEach((t) => t.stop())
+}
+
+/** A heavy 3D picture without a frame limit, standing in for a game. The same 4 seconds repeat. */
+async function scene() {
+  canvas.width = 2560 // drawn at the size of a game, shown in a small window
+  canvas.height = 1440
+  const gl = canvas.getContext('webgl2', { powerPreference: 'high-performance', alpha: false })
+  const shader = (type, source) => { const s = gl.createShader(type); gl.shaderSource(s, source); gl.compileShader(s); return s }
+  const program = gl.createProgram()
+  gl.attachShader(program, shader(gl.VERTEX_SHADER, `#version 300 es
+    void main() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4. - 1., 0, 1); }`))
+  gl.attachShader(program, shader(gl.FRAGMENT_SHADER, `#version 300 es
+    precision highp float; uniform vec3 view; out vec4 colour;
+    float field(vec3 p) { float d = p.y + 1., s = 1.; for (int i = 0; i < 7; i++) { vec3 q = abs(mod(p * s, 2.) - 1.); d = max(d, (min(max(q.x, q.y), min(max(q.y, q.z), max(q.x, q.z))) - .33) / s); s *= 3.; } return d; }
+    void main() { vec2 uv = (gl_FragCoord.xy * 2. - view.xy) / view.y; vec3 from = vec3(sin(view.z * .2), .2, view.z * .3), way = normalize(vec3(uv, 1.4)); float t = 0.;
+      for (int i = 0; i < 90; i++) { float d = field(from + way * t); if (d < .0005) break; t += d; }
+      colour = vec4(vec3(1. / (1. + t * t * .3)) * vec3(.6, .9, .8), 1); }`))
+  gl.linkProgram(program)
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program))
+  gl.useProgram(program)
+  const view = gl.getUniformLocation(program, 'view'), times = [], pixel = new Uint8Array(4)
+  gl.viewport(0, 0, canvas.width, canvas.height)
+  // Reading one pixel waits for the graphics card, so every frame is finished before the next one starts.
+  const next = new MessageChannel(), began = performance.now()
+  let last = began
+  await new Promise((done) => {
+    next.port1.onmessage = () => {
+      gl.uniform3f(view, canvas.width, canvas.height, (last - began) / 1000 % 4)
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
+      const now = performance.now()
+      if (now - began > 3000) times.push(now - last)
+      last = now
+      if (now - began < (seconds + 3) * 1000) next.port2.postMessage(0)
+      else done()
+    }
+    next.port2.postMessage(0)
+  })
+  const total = times.reduce((a, b) => a + b, 0), slow = times.toSorted((a, b) => b - a).slice(0, Math.ceil(times.length / 100))
+  console.log(`scene ${canvas.width}x${canvas.height}: ${(1000 * times.length / total).toFixed(1)} fps, slowest 1% ${(1000 * slow.length / slow.reduce((a, b) => a + b, 0)).toFixed(1)} fps`)
+}
+
+try { await (mode === 'scene' ? scene() : encode()) } catch (error) { console.log(`failed: ${error.message}`) }
+console.log('finished')
+</script>
