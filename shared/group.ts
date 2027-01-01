@@ -56,3 +56,39 @@ export interface GroupRecord {
   /** How far the meeting point's clock was ahead of this PC's, in ms. */
   clock: number
 }
+
+/** What the main process keeps for groups. Ids and times are readable on disk, everything a person wrote is encrypted. */
+export interface GroupStorage {
+  list(): Promise<GroupRecord[]>
+  save(record: GroupRecord): Promise<void>
+  /** Forgets the group with its messages and files. */
+  leave(group: string): Promise<void>
+
+  /** Keeps the newest version of each. With `sent` false (your own, not with anyone yet) the given one always replaces. Returns what changed. */
+  put(group: string, items: GroupItem[], sent: boolean): Promise<GroupItem[]>
+  /** The newest messages before `before` (0: from the end), oldest first, then their reactions and all profiles. */
+  page(group: string, before: number, limit: number): Promise<{ items: GroupItem[]; more: boolean }>
+  items(group: string, ids: string[]): Promise<GroupItem[]>
+  unsent(group: string): Promise<GroupItem[]>
+  markSent(group: string, ids: string[]): Promise<void>
+  /** One hash per UTC day over everything that was sent, so two PCs quickly find where they differ. */
+  days(group: string): Promise<[day: number, hash: string][]>
+  index(group: string, day: number): Promise<[id: string, v: number, sig: string][]>
+
+  /** True when the whole file is here. */
+  hasFile(group: string, id: string): Promise<boolean>
+  startFile(group: string, file: { id: string; size: number }): Promise<void>
+  writeChunk(group: string, id: string, index: number, data: ArrayBuffer): Promise<void>
+  /** Returns the SHA-256 of the content. With `hash` set and different, deletes the file and throws. */
+  finishFile(group: string, id: string, hash?: string): Promise<string>
+  readChunk(group: string, id: string, index: number): Promise<ArrayBuffer | null>
+  dropFile(group: string, id: string): Promise<void>
+  space(): Promise<{ used: number; limit: number }>
+  setSpace(limit: number): Promise<void>
+}
+export const DEFAULT_SPACE = 10 * 1024 ** 3
+/** The calls the window may make, as `groups:<name>`. */
+export const GROUP_CALLS = Object.keys({
+  list: true, save: true, leave: true, put: true, page: true, items: true, unsent: true, markSent: true, days: true, index: true,
+  hasFile: true, startFile: true, writeChunk: true, finishFile: true, readChunk: true, dropFile: true, space: true, setSpace: true
+} satisfies Record<keyof GroupStorage, true>) as (keyof GroupStorage)[]

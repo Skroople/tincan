@@ -6,7 +6,7 @@ import { DEFAULT_SETTINGS, type Account, type Settings } from '../../shared/app'
 const file = (name: string) => join(app.getPath('userData'), name)
 
 /** Writes beside the old file first, so a crash cannot leave half a file. */
-function write(name: string, data: string | Buffer) {
+export function write(name: string, data: string | Buffer) {
   writeFileSync(file(`${name}.new`), data, { mode: 0o600 })
   renameSync(file(`${name}.new`), file(name))
 }

@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import { GROUP_CALLS, type GroupStorage } from '../../shared/group'
 import type { Account, Binding, HotkeyEvent, Hotkeys, PlatformInfo, ScreenSource, Settings, UpdateState } from '../../shared/app'
 
 const call = <T>(channel: string) => (...args: unknown[]): Promise<T> => ipcRenderer.invoke(channel, ...args)
@@ -32,6 +33,8 @@ const bridge = {
   showWindow: call<void>('window:show'),
   askAttention: call<void>('window:attention'),
   inCall: call<void>('in-call') as (active: boolean) => Promise<void>,
+
+  groups: Object.fromEntries(GROUP_CALLS.map((name) => [name, call(`groups:${name}`)])) as unknown as GroupStorage,
 
   onUpdate: listen<UpdateState>('update'),
   installUpdate: call<void>('update:install')

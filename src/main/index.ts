@@ -9,6 +9,7 @@ import { homedir } from 'node:os'
 import { join, normalize, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { PlatformInfo, ScreenSource, UpdateState } from '../../shared/app'
+import { closeGroups, handleGroups } from './groups'
 import { cancelCapture, captureHotkey, isWayland, setHotkeys, startHotkeys, stopHotkeys } from './hotkeys'
 import { loadAccount, loadSettings, saveAccount, saveSettings } from './store'
 import { installUpdate, startUpdates } from './updates'
@@ -42,7 +43,7 @@ else {
   app.on('second-instance', showWindow)
   app.on('activate', showWindow)
   app.on('before-quit', () => { quitting = true })
-  app.on('will-quit', stopHotkeys)
+  app.on('will-quit', () => { stopHotkeys(); closeGroups() })
   app.on('window-all-closed', () => { if (quitting) app.quit() })
   nativeTheme.themeSource = 'dark'
   void app.whenReady().then(start)
@@ -246,4 +247,5 @@ function handleCalls() {
     if (!inCall) quitting = true
     installUpdate(inCall)
   })
+  handleGroups(handle)
 }
