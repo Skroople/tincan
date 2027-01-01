@@ -8,7 +8,7 @@ Measured on 1 January 2027 on one PC: Windows 11, Ryzen 7 5800X3D, RTX 3070, Ele
 | 2. Host load | at most 10% processor, 5 ms p95, 0.1% lost, 5% fewer frames | 1.9%, 2.0 ms, 0%, 0.2% | **pass** |
 | 3. Two sizes | both on the graphics card, large size 55 fps or more | both, 59 fps (H.265) | **pass** |
 | 4. Firewall | test 1 passes after Cancel | | open |
-| 5. Keep-alive | a ping every 300 s or slower holds for 30 minutes | | open |
+| 5. Keep-alive | a ping every 300 s or slower holds for 30 minutes | all held, even without pings | **pass** |
 
 ## 2. Host load
 
@@ -39,6 +39,12 @@ The 3D page stands in for a game: 2560x1440, no frame limit, graphics card about
 
 **Decision:** groups send simulcast on one track, with H.265 first and H.264 second. VP9 is left out. Both sizes went through the relay and were decoded on the other side.
 
+## 5. Keep-alive
+
+Six connections to a temporary Worker with a sleeping Durable Object, from one home network: a ping every 60, 120, 300, 600 and 900 seconds, and one with no pings. All six were open after 30.5 minutes and answered. The Worker was deleted afterwards.
+
+**Decision:** a waiting host sends a ping every 300 seconds. Cloudflare would allow less, but other routers may forget a quiet connection sooner than this one. If every ping counts as a request, that is 288 a day per host instead of 4,320. Half of the free daily limit then covers about 170 hosts that wait all day, and the other half is left for joining and the two-person chat.
+
 ## Not tested
 
 - More than one pair of networks. Company, school and some mobile networks can be harder.
@@ -46,3 +52,4 @@ The 3D page stands in for a game: 2560x1440, no frame limit, graphics card about
 - A real 78 Mbps internet upload. The load test stayed inside the PC.
 - Choosing the size for each viewer from the measured connection. That comes in stage 4.
 - A real game.
+- Quiet connections on other routers, or for longer than 30 minutes.
