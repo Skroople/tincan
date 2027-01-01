@@ -1,6 +1,10 @@
 import { randomBytes } from 'node:crypto'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { MAX_MEETING_CHARS, MEETING_CLOSED, type FromMeeting, type ToMeeting } from '../../shared/group'
+import { randomId } from '../../src/renderer/src/lib/crypto'
+import { answerGuest, knock } from '../../src/renderer/src/lib/group/handshake'
+import { newMember, signRoster } from '../../src/renderer/src/lib/group/identity'
+import { openMeeting, type MeetingPoint } from '../../src/renderer/src/lib/group/meeting'
 import { startServer } from './dev-server'
 
 const PORT = 8797
@@ -126,6 +130,41 @@ test('groups can be switched off, and the two-person chat still works', async ()
     method: 'POST', body: JSON.stringify({ roomToken: 'x'.repeat(40) }), headers: { 'X-Setup-Key': 'test-setup' }
   })
   expect(made.status).toBe(200)
+})
+
+test('two PCs find each other and shake hands through the meeting point', async () => {
+  const [ada, can] = [await newMember(), await newMember()]
+  const code = { group: randomId(), creator: ada.me, secret: randomId(), server: `http://127.0.0.1:${PORT}` }
+  const roster = await signRoster(ada.key, { group: code.group, v: 1, name: 'Friends', creator: ada.me, members: [ada.me, can.me], removed: [] })
+  const clocks: number[] = []
+  let gate: ReturnType<typeof answerGuest>, door: ReturnType<typeof knock> | undefined
+  const host: MeetingPoint = openMeeting(code, 'host', {
+    open: (_, clock) => clocks.push(clock), hosts: () => {}, closed: () => {},
+    message: (from, body) => {
+      gate ??= answerGuest({ code, ...ada, roster }, (b) => host.send(from, b), { admit: async () => null, answer: async (id, sdp) => `${id} ${sdp}` })
+      gate.receive(body)
+    }
+  })
+  const result = new Promise((done) => {
+    const guest: MeetingPoint = openMeeting(code, 'guest', {
+      open: (hosts) => hosts.length && start(hosts[0]), hosts: (hosts) => start(hosts[0]), closed: () => {}, message: (_, body) => door?.receive(body)
+    })
+    function start(to: number) {
+      door = knock({ code, ...can, roster }, (b) => guest.send(to, b))
+      void door.host.then((h) => 'offer' in h && h.offer('hello').then((r) => { guest.close(); done(r) }))
+    }
+  })
+  expect(await result).toEqual({ sdp: `${can.me} hello` })
+  expect(Math.abs(clocks[0])).toBeLessThan(5000)
+  host.close()
+})
+
+test('the app hears that groups are off', async () => {
+  const code = { group: randomId(), creator: '', secret: '', server: `http://127.0.0.1:${OFF_PORT}` }
+  const why = await new Promise((done) => {
+    const meeting = openMeeting(code, 'guest', { open: () => {}, hosts: () => {}, message: () => {}, closed: (reason) => { meeting.close(); done(reason) } })
+  })
+  expect(why).toBe('off')
 })
 
 // Last, because it uses up the limit of this address.
