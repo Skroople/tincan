@@ -1,5 +1,5 @@
 // Runs real copies of Tincan against a local server and checks that groups work between them.
-// Usage: npm run build, then node scripts/groups.mjs [chat] [file] [host] [voice] [switch]. Without names it runs all parts.
+// Usage: npm run build, then node scripts/groups.mjs [chat] [file] [host] [voice] [switch] [quit]. Without names it runs all parts.
 // Set TINCAN_APP to test a packaged program instead of the build in out/.
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
@@ -425,6 +425,47 @@ const parts = {
     await timed('answering a call leaves the group call', () =>
       Promise.all([can.hears([deniz], 8000), deniz.hears([can], 8000), ada.hears([], 8000), ada.until(`!${inText('In call')} && ${inText('Not in call')}`, 5000, 'that Can left')]))
     check(await can.run('microphones()') === 1, 'one microphone is open')
+  },
+
+  /** What the host's PC does while it carries a call. */
+  async quit() {
+    const [ada, can, deniz] = await people(3)
+    const code = await ada.startGroup('Friday crew')
+    await can.join(code)
+    await deniz.join(code)
+    await ada.until(`document.querySelectorAll('.person').length === 3`, 15000, 'three people')
+    const awake = `Array.from({ length: 30 }, (_, id) => id).some((id) => process.mainModule.require('electron').powerSaveBlocker.isStarted(id))`
+    check(!(await ada.main.run(awake)), 'the PC may sleep without a call')
+    await can.click('Start call')
+    await deniz.click('Join call')
+    await ada.sees('Can and Deniz are in a call')
+    check(await ada.main.run(awake), 'the host stays awake, also outside the call')
+    check(await can.main.run(awake), 'a guest in the call stays awake')
+
+    const answer = (button) => ada.main.run(`(() => {
+      const { dialog } = process.mainModule.require('electron')
+      globalThis.asked = []
+      dialog.showMessageBox = async (...a) => { const o = a.at(-1); asked.push(o.message); return { response: (o.buttons ?? []).indexOf('${button}') } }
+    })()`)
+    await answer('Stay')
+    await ada.quit()
+    await wait(1500)
+    check(await ada.main.run('asked.join()').catch(() => 'gone') === 'Quit and end the call for 2 people?', 'quitting asks first')
+    await timed('the call goes on after Stay', () => Promise.all([can.hears([deniz]), deniz.hears([can])]))
+    await ada.run('tincan.installUpdate()')
+    await wait(500)
+    check((await ada.main.run('asked.at(-1)')).startsWith('End the call first'), 'no update restarts the app during the call')
+
+    await ada.menu('Group settings')
+    await ada.click('Stop hosting')
+    await timed('stopping to host asks too', () => ada.sees('This ends the call for 2 people.'))
+    await ada.click('Cancel')
+    await can.click('Leave')
+    await ada.sees('Deniz is in a call')
+    await answer('Quit')
+    await ada.quit()
+    await timed('after Quit, the last person sees why the call ended', () => deniz.sees('Ada stopped hosting, so the call ended.', 4000))
+    check(!(await deniz.main.run(awake)), 'the PC may sleep again')
   }
 }
 

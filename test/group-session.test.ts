@@ -16,7 +16,7 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => saved.set(k, v), removeItem: (k: string) => saved.delete(k) })
   vi.stubGlobal('document', { hasFocus: () => false })
   vi.stubGlobal('Notification', class { constructor(title: string, o: { body: string }) { notes.push(`${title}: ${o.body}`) } })
-  vi.stubGlobal('window', Object.assign(new EventTarget(), { tincan: { askAttention: async () => {}, inCall: async () => {} } }))
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { tincan: { askAttention: async () => {}, inCall: async () => {}, carrying: async () => {} } }))
 })
 const open: GroupSession[] = []
 afterEach(() => { for (const s of open.splice(0)) s.close() })

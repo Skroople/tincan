@@ -1,6 +1,6 @@
 import {
-  BrowserWindow, Menu, Tray, app, desktopCapturer, dialog, ipcMain, nativeImage, nativeTheme, net, protocol, safeStorage, session, shell,
-  systemPreferences,
+  BrowserWindow, Menu, Tray, app, desktopCapturer, dialog, ipcMain, nativeImage, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, safeStorage,
+  session, shell, systemPreferences,
   type IpcMainInvokeEvent
 } from 'electron'
 import { createWriteStream, existsSync, mkdirSync, rmSync, writeFileSync, type WriteStream } from 'node:fs'
@@ -27,6 +27,10 @@ let window: BrowserWindow | null = null
 let tray: Tray | null = null
 let quitting = false
 let inCall = false
+/** How many other people are in a call that goes through this PC. */
+let carrying = 0
+let awake: number | null = null
+let shuttingDown = false
 let screenChoice: { id: string; sound: boolean } | null = null
 let lastSources: Electron.DesktopCapturerSource[] = []
 
@@ -43,11 +47,18 @@ if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('second-instance', showWindow)
   app.on('activate', showWindow)
-  app.on('before-quit', () => { quitting = true })
+  app.on('before-quit', (e) => {
+    quitting = !carrying || shuttingDown
+    if (quitting) return
+    e.preventDefault()
+    void askToQuit()
+  })
   app.on('will-quit', () => { stopHotkeys(); closeGroups() })
   app.on('window-all-closed', () => { if (quitting) app.quit() })
   nativeTheme.themeSource = 'dark'
   void app.whenReady().then(start)
+  // macOS and Linux ask programs to quit when the computer shuts down. That must not wait for an answer.
+  void app.whenReady().then(() => powerMonitor.on('shutdown', () => { shuttingDown = true }))
 }
 
 function start() {
@@ -118,6 +129,27 @@ function createWindow() {
   void window.loadURL(HOME)
 }
 
+/** The PC does not go to sleep during a call, also when only others talk through it. The screen may still turn off. */
+function stayAwake() {
+  const needed = inCall || carrying > 0
+  if (needed) awake ??= powerSaveBlocker.start('prevent-app-suspension')
+  else if (awake !== null) { powerSaveBlocker.stop(awake); awake = null }
+}
+
+let asking = false
+async function askToQuit() {
+  if (asking) return
+  asking = true
+  const { response } = await dialog.showMessageBox({
+    type: 'question', message: `Quit and end the call for ${carrying === 1 ? '1 person' : `${carrying} people`}?`,
+    detail: 'The call goes through this computer.', buttons: ['Stay', 'Quit'], defaultId: 0, cancelId: 0
+  })
+  asking = false
+  if (response !== 1) return
+  carrying = 0
+  app.quit()
+}
+
 function showWindow() {
   if (!window) return
   if (window.isMinimized()) window.restore()
@@ -131,7 +163,7 @@ function createTray() {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open Tincan', click: showWindow },
     { type: 'separator' },
-    { label: 'Quit', click: () => { quitting = true; app.quit() } }
+    { label: 'Quit', click: () => app.quit() }
   ]))
   tray.on('click', showWindow)
 }
@@ -250,10 +282,11 @@ function handleCalls() {
   handle('save:cancel', cancelSaving)
   handle('window:show', showWindow)
   handle('window:attention', () => { if (!window?.isFocused()) window?.flashFrame(true) })
-  handle('in-call', (active: boolean) => { inCall = active })
+  handle('in-call', (active: boolean) => { inCall = active; stayAwake() })
+  handle('carrying', (count: number) => { carrying = count; stayAwake() })
   handle('update:install', () => {
-    if (!inCall) quitting = true
-    installUpdate(inCall)
+    if (!inCall && !carrying) quitting = true
+    installUpdate(inCall || carrying > 0)
   })
   handleGroups(handle)
 }

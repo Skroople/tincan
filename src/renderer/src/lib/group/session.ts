@@ -8,7 +8,7 @@ import { randomId } from '../crypto'
 import { playEffect, setEffects } from '../effects'
 import { notify } from '../notify'
 import { Mic } from '../mic'
-import { takeCall } from '../one-call'
+import { carry, takeCall } from '../one-call'
 import { Voices } from '../voices'
 import { initialVoice, isMuted, micOpen, type VoiceAction } from '../voice-state'
 import { GroupCall, type CallEnd, type GroupCallState } from './call'
@@ -96,6 +96,7 @@ export class GroupSession implements ChatSource {
     window.removeEventListener('pagehide', this.close)
     clearTimeout(this.telling)
     this.call.close()
+    carry(this.id, 0)
     this.voices.close()
     this.node.close()
     this.files.close()
@@ -150,6 +151,7 @@ export class GroupSession implements ChatSource {
   private callChanged(call: GroupCallState) {
     const before = this.state.call.phase
     this.set({ call })
+    carry(this.id, this.call?.carrying ?? 0)
     if (!this.callOver && call.phase !== 'idle') {
       this.callHost = this.state.host ?? ''
       this.wasIn = false

@@ -33,6 +33,8 @@ const bridge = {
   showWindow: call<void>('window:show'),
   askAttention: call<void>('window:attention'),
   inCall: call<void>('in-call') as (active: boolean) => Promise<void>,
+  /** How many others are in a call that goes through this PC. */
+  carrying: call<void>('carrying') as (count: number) => Promise<void>,
 
   groups: Object.fromEntries(GROUP_CALLS.map((name) => [name, call(`groups:${name}`)])) as unknown as GroupStorage,
 

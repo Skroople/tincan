@@ -9,6 +9,8 @@ export function GroupSettings({ session, onLeave, onClose }: { session: GroupSes
   const { me, roster, phase, autoHost } = useSyncExternalStore(session.subscribe, () => session.state)
   const [removing, setRemoving] = useState<string | null>(null)
   const [leaving, setLeaving] = useState(false)
+  const [stopping, setStopping] = useState(false)
+  const { carrying } = session.call
   const [code, setCode] = useState('')
   const [space, setSpace] = useState<{ used: number; limit: number } | null>(null)
   const creator = session.record.code.creator === me
@@ -56,7 +58,13 @@ export function GroupSettings({ session, onLeave, onClose }: { session: GroupSes
         {creator && (
           <label className="check"><input type="checkbox" checked={autoHost} onChange={(e) => void session.setAutoHost(e.target.checked)} />Host when Tincan opens on this computer</label>
         )}
-        {phase === 'hosting' && <button onClick={() => session.stopHosting()}>Stop hosting</button>}
+        {phase === 'hosting' && (stopping && carrying ? (
+          <div className="row">
+            <p>This ends the call for {carrying === 1 ? '1 person' : `${carrying} people`}.</p>
+            <button className="leave" onClick={() => session.stopHosting()}>Stop hosting</button>
+            <button className="quiet" onClick={() => setStopping(false)}>Cancel</button>
+          </div>
+        ) : <button onClick={() => (carrying ? setStopping(true) : session.stopHosting())}>Stop hosting</button>)}
         {space && <p>Space for group files: {fileSize(space.used)} of {fileSize(space.limit)} used</p>}
         {leaving ? (
           <div className="row">
