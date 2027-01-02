@@ -30,22 +30,30 @@ const (
 type link struct {
 	allow    float64
 	short    bool // something did not fit last time
+	dark     bool // not even the small size of everything
 	behind   bool
-	lost     float64 // the share that did not arrive when it fell behind
+	badAt    time.Time // the latest report of trouble
+	lost     float64   // the share that did not arrive when it fell behind
 	settled  time.Time
 	nextStep time.Time
 	lastStep time.Time
 	broken   time.Time // the latest heavy loss that is not repaired
 	worked   float64   // what the viewer got before the last step up, 0 when that is no longer known to work
-	wait     time.Duration
-	most     float64 // the most that the viewer got lately
-	mostAt   time.Time
-	best     time.Duration // the lowest delay lately
-	bestAt   time.Time
+	// How long to wait before giving more, longer after each failed try: until a large size, and until a picture at all.
+	waitLarge, waitSmall time.Duration
+	tried                *time.Duration // which of them the last step was about
+	fell                 time.Time
+	again                bool    // it fell twice in a row
+	most                 float64 // the most that the viewer got lately
+	mostAt               time.Time
+	best                 time.Duration // the lowest delay lately
+	bestAt               time.Time
 }
 
 func newLink(now time.Time) *link {
-	return &link{allow: startAllowed, wait: firstWait, nextStep: now.Add(stepGap)}
+	l := &link{allow: startAllowed, waitLarge: firstWait, waitSmall: firstWait, nextStep: now.Add(stepGap)}
+	l.tried = &l.waitLarge
+	return l
 }
 
 // report takes what the viewer says about the last second. A delay of 0 is unknown.
@@ -54,7 +62,7 @@ func (l *link) report(now time.Time, lost float64, delay time.Duration) {
 		l.best, l.bestAt = delay, now
 	}
 	if lost > lostTooMuch || delay > l.best+slowerBy {
-		l.behind, l.lost = true, lost
+		l.behind, l.lost, l.badAt = true, lost, now
 	}
 	if lost > heavyLoss {
 		l.broken = now
@@ -70,10 +78,38 @@ func (l *link) repair(now time.Time) bool {
 	return over
 }
 
+// calm is false when the connection had trouble twice in a row.
+func (l *link) calm(now time.Time) bool { return !l.again || now.After(l.settled) }
+
+// got takes what the viewer was given: whether something did not fit, and whether a picture is missing.
+func (l *link) got(now time.Time, short, dark bool) {
+	switch {
+	case dark && !l.dark && now.Before(l.settled):
+		l.nextStep = now.Add(l.waitSmall)
+	case dark && !l.dark:
+		l.nextStep = earlier(l.nextStep, now.Add(l.waitSmall))
+	case !dark && l.dark:
+		// First see whether this much works.
+		l.nextStep = now.Add(l.waitLarge)
+	}
+	l.short, l.dark = short, dark
+}
+
+func earlier(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
 // allowed returns the bits per second to stay under. `sending` is what the viewer got until now.
 func (l *link) allowed(now time.Time, sending int) int {
 	if float64(sending) >= l.most || now.Sub(l.mostAt) > reportAge {
 		l.most, l.mostAt = float64(sending), now
+	}
+	if now.Sub(l.badAt) > reportAge {
+		// This much arrives, whatever the guess was.
+		l.allow = max(l.allow, float64(sending))
 	}
 	switch behind := l.behind; {
 	case behind && now.After(l.settled):
@@ -83,15 +119,22 @@ func (l *link) allowed(now time.Time, sending int) int {
 			if l.worked > 0 {
 				less = min(l.worked, l.allow)
 			}
-			l.wait = min(2*l.wait, longestWait)
+			*l.tried = min(2**l.tried, longestWait)
 		} else {
-			l.wait = firstWait
+			l.waitLarge, l.waitSmall = firstWait, firstWait
 		}
 		l.allow, l.worked = max(less, leastAllowed), 0
-		l.settled, l.nextStep = now.Add(settleTime), now.Add(l.wait)
+		l.again, l.fell = now.Sub(l.fell) < settleTime+stepGap, now
+		l.settled, l.nextStep = now.Add(settleTime), now.Add(l.waitLarge)
+		if l.dark {
+			l.nextStep = now.Add(l.waitSmall)
+		}
 	case l.short && now.After(l.nextStep):
 		l.allow, l.worked = 1.5*l.allow, float64(sending)
-		l.lastStep, l.nextStep = now, now.Add(stepGap)
+		l.lastStep, l.nextStep, l.tried = now, now.Add(stepGap), &l.waitLarge
+		if l.dark {
+			l.tried = &l.waitSmall
+		}
 	}
 	l.behind = false
 	return int(l.allow)
@@ -127,13 +170,14 @@ type wish struct {
 type given struct {
 	levels []level         // one for each wish
 	short  map[string]bool // viewers whose connection was too small for everything
+	dark   map[string]bool // and even for a picture
 	bits   map[string]int
 }
 
 // share decides what everyone gets. `links` has what each connection carries, and a viewer who is not in it, the host's
 // own window, costs nothing. The result also says whether `limit` (0: none) took something away.
 func share(wishes []wish, links map[string]int, limit int) (given, bool) {
-	g := given{make([]level, len(wishes)), map[string]bool{}, map[string]int{}}
+	g := given{make([]level, len(wishes)), map[string]bool{}, map[string]bool{}, map[string]int{}}
 	total, limited := 0, false
 	give := func(k kind, to level) {
 		for i, w := range wishes {
@@ -165,6 +209,9 @@ func share(wishes []wish, links map[string]int, limit int) (given, bool) {
 			switch {
 			case used > most:
 				g.short[w.viewer] = true
+				if to == lowLevel {
+					g.dark[w.viewer] = true
+				}
 			case limit > 0 && all > mostInAll:
 				limited = true
 			default:

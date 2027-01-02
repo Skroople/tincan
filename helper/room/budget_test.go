@@ -1,6 +1,7 @@
 package room
 
 import (
+	"math/rand/v2"
 	"testing"
 	"time"
 
@@ -38,7 +39,8 @@ func (l *line) second(now *time.Time, steps ...int) {
 			}
 			sum += step
 		}
-		l.getting, l.link.short = sum, short
+		l.getting = sum
+		l.link.got(*now, short, sum == 0)
 	}
 }
 
@@ -279,8 +281,8 @@ func TestLossOfTheLargeSizeIsNotBlamedOnTheSmallOne(t *testing.T) {
 	now = now.Add(planGap)
 	l.allowed(now, 2*mega)
 	l.report(now, 0.3, 300*time.Millisecond)
-	if allow := l.allowed(now, 2*mega); allow != 2.5*mega {
-		t.Fatalf("the guess went from 5 Mbps to %d", allow)
+	if allow := l.allowed(now, 2*mega); allow != 3*mega {
+		t.Fatalf("the guess went from 6 Mbps to %d", allow)
 	}
 	// Loss later on is about the small one.
 	now = now.Add(settleTime + time.Second)
@@ -308,5 +310,66 @@ func TestHeavyLossIsRepairedWhenItIsOver(t *testing.T) {
 		if got := l.repair(after(c.ms)); got != c.want {
 			t.Errorf("after %d ms: %v", c.ms, got)
 		}
+	}
+}
+
+// watch simulates ten minutes of a shared screen whose sizes need about 2.5 and 12 Mbps with peaks, next to voices, on a
+// connection that carries `carries` and has a short burst of loss twice a minute. It returns for how long there was no
+// picture, and for how long the connection got more than it carries.
+func watch(carries int) (dark, over time.Duration) {
+	random := rand.New(rand.NewPCG(1, 2))
+	now := time.Now()
+	l, had, sending := newLink(now), nothing, 0
+	for tick := range 2400 {
+		now = now.Add(planGap)
+		if sending > carries {
+			over += planGap
+			l.report(now, 1-float64(carries)/float64(sending), 300*time.Millisecond)
+		} else if random.IntN(120) == 0 {
+			l.report(now, 0.3, 30*time.Millisecond)
+		} else if tick%4 == 0 {
+			l.report(now, 0, 30*time.Millisecond)
+		}
+		allow := l.allowed(now, sending)
+		peak := 0.8 + 0.6*random.Float64()
+		got, _ := share([]wish{
+			{viewer: "a", kind: sound, low: mega / 5, had: lowLevel, calm: l.calm(now)},
+			{viewer: "a", kind: screen, low: int(2.5 * mega * peak), high: int(12 * mega * peak), had: had, calm: l.calm(now)},
+		}, map[string]int{"a": allow}, 0)
+		had, sending = got.levels[1], got.bits["a"]
+		l.got(now, got.short["a"], got.dark["a"])
+		if had == nothing {
+			dark += planGap
+		}
+	}
+	return dark, over
+}
+
+func TestConnectionForTheSmallSizeKeepsItsPicture(t *testing.T) {
+	if dark, over := watch(4 * mega); dark > 10*time.Second || over > 10*time.Second {
+		t.Errorf("without a picture for %v, and too much for %v", dark, over)
+	}
+}
+
+func TestConnectionBelowTheSmallSizeIsMostlyLeftToTheVoices(t *testing.T) {
+	if dark, over := watch(mega); over > 90*time.Second {
+		t.Errorf("without a picture for %v, and too much for %v", dark, over)
+	}
+}
+
+func TestSmallSizeDoesNotWaitLikeTheLargeOne(t *testing.T) {
+	now := time.Now()
+	l := newLink(now)
+	// Tries of the large size failed.
+	l.waitLarge, l.tried, l.lastStep = 20*time.Second, &l.waitLarge, now
+	for range 2 {
+		now = now.Add(settleTime + planGap)
+		l.report(now, 0.9, 0)
+		l.allowed(now, 3*mega)
+	}
+	l.got(now, true, true)
+	before := l.allow
+	if l.allowed(now.Add(firstWait+planGap), 0); l.allow <= before {
+		t.Fatal("the small size has to wait for as long as the large one")
 	}
 }

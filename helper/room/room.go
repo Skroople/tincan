@@ -313,7 +313,7 @@ func (r *Room) plan(passed time.Duration) {
 			} else if line == soundIn {
 				what = sound
 			}
-			wishes = append(wishes, wish{viewer: id, kind: what, low: low, high: high, had: o.level(name), calm: now.After(m.link.settled), out: o})
+			wishes = append(wishes, wish{viewer: id, kind: what, low: low, high: high, had: o.level(name), calm: m.link.calm(now), out: o})
 			places[o] = place{o, from, name}
 		}
 	}
@@ -324,7 +324,8 @@ func (r *Room) plan(passed time.Duration) {
 		p.out.show(p.from, [...]string{off, p.low, large}[result.levels[i]], full)
 	}
 	for id, m := range r.people {
-		m.link.short, m.sending = result.short[id], result.bits[id]
+		m.link.got(now, result.short[id], result.dark[id])
+		m.sending = result.bits[id]
 		if !m.local {
 			m.resend.set(m.sending)
 			if m.link.repair(now) {
