@@ -315,8 +315,7 @@ func TestStartsKeyFrame(t *testing.T) {
 
 func start(t *testing.T) *Room {
 	t.Helper()
-	r, err := New(func(bool) {})
-	check(t, err)
+	r := New(func(bool) {})
 	t.Cleanup(r.Close)
 	return r
 }

@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/pion/interceptor"
 	"github.com/pion/rtcp"
 	"github.com/pion/webrtc/v4"
 )
@@ -34,7 +33,6 @@ const (
 
 // Room is one group's call.
 type Room struct {
-	api     *webrtc.API
 	mu      sync.Mutex
 	people  map[string]*member
 	lines   map[string][]string
@@ -54,26 +52,29 @@ type member struct {
 	heard   heard
 	link    *link
 	sending int // bits per second
+	resend  resend
 }
 
 // New opens an empty room. `limited` hears when the limit starts or stops lowering the quality.
-func New(limited func(bool)) (*Room, error) {
+func New(limited func(bool)) *Room {
+	r := &Room{people: map[string]*member{}, lines: map[string][]string{}, tell: limited, over: make(chan struct{})}
+	go r.keepPlanning()
+	return r
+}
+
+// connection makes one person's connection.
+func (m *member) connection(config webrtc.Configuration) (*webrtc.PeerConnection, error) {
 	media := &webrtc.MediaEngine{}
 	if err := media.RegisterDefaultCodecs(); err != nil {
 		return nil, err
 	}
-	registry := &interceptor.Registry{}
-	if err := webrtc.RegisterDefaultInterceptors(media, registry); err != nil {
+	registry, err := m.resend.interceptors(media)
+	if err != nil {
 		return nil, err
 	}
 	settings := webrtc.SettingEngine{}
 	settings.SetICETimeouts(5*time.Second, 10*time.Second, 2*time.Second)
-	r := &Room{
-		api:    webrtc.NewAPI(webrtc.WithMediaEngine(media), webrtc.WithInterceptorRegistry(registry), webrtc.WithSettingEngine(settings)),
-		people: map[string]*member{}, lines: map[string][]string{}, tell: limited, over: make(chan struct{}),
-	}
-	go r.keepPlanning()
-	return r, nil
+	return webrtc.NewAPI(webrtc.WithMediaEngine(media), webrtc.WithInterceptorRegistry(registry), webrtc.WithSettingEngine(settings)).NewPeerConnection(config)
 }
 
 // Join connects someone. The answer contains all addresses. With `local` it needs no public one.
@@ -82,11 +83,15 @@ func (r *Room) Join(id string, offer webrtc.SessionDescription, local bool) (web
 	if !local {
 		config.ICEServers = []webrtc.ICEServer{{URLs: []string{"stun:stun.cloudflare.com:3478"}}}
 	}
-	pc, err := r.api.NewPeerConnection(config)
+	m := &member{local: local, link: newLink(time.Now())}
+	if local {
+		m.resend.set(1_000_000_000)
+	}
+	pc, err := m.connection(config)
 	if err != nil {
 		return webrtc.SessionDescription{}, err
 	}
-	m := &member{pc: pc, local: local, link: newLink(time.Now()), sends: [3]*source{newSource(pc, videoClock), newSource(pc, videoClock), newSource(pc, 48000)}}
+	m.pc, m.sends = pc, [3]*source{newSource(pc, videoClock), newSource(pc, videoClock), newSource(pc, 48000)}
 	pc.OnTrack(func(track *webrtc.TrackRemote, receiver *webrtc.RTPReceiver) {
 		if line := lineOf(pc, receiver); line >= cameraOut {
 			m.sends[line-cameraOut].receive(track)
@@ -320,6 +325,9 @@ func (r *Room) plan(passed time.Duration) {
 	}
 	for id, m := range r.people {
 		m.link.short, m.sending = result.short[id], result.bits[id]
+		if !m.local {
+			m.resend.set(m.sending)
+		}
 	}
 	getting := map[*source][]*out{}
 	for o, p := range places {

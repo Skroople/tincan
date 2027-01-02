@@ -196,9 +196,17 @@ func TestFullConnectionGetsNoMoreOfTheLargeSize(t *testing.T) {
 	for _, full := range []bool{false, true} {
 		track, err := webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264}, "a", "b")
 		check(t, err)
-		from, now := &source{}, time.Now()
+		pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+		check(t, err)
+		defer pc.Close()
+		from, now := newSource(pc, videoClock), time.Now()
+		from.sizes[small] = &size{}
 		o := &out{track: track, from: from, want: large, now: large}
 		o.show(from, small, full)
+		// What waits on the way would push the key frame out.
+		if asked := !from.sizes[small].asked.IsZero(); asked == full {
+			t.Fatalf("full: %v, and a key frame was asked for: %v", full, asked)
+		}
 		o.write(from, large, &rtp.Packet{}, false, now)
 		if sent := !o.lastAt.IsZero(); sent == full {
 			t.Fatalf("full: %v, and the large size was still sent: %v", full, sent)

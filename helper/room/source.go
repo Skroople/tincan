@@ -146,7 +146,8 @@ func (o *out) show(from *source, want string, full bool) {
 	if o.want = want; want == off || full && o.now != want {
 		o.now = off
 	}
-	waiting := o.now != o.want
+	// Into a full connection it is asked for the next time, when what waits on the way has arrived.
+	waiting := o.now != o.want && !full
 	o.mu.Unlock()
 	if waiting && from != nil {
 		from.askKeyFrame(want)

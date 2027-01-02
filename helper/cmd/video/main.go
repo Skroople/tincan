@@ -45,17 +45,14 @@ func serve(in io.Reader, out io.Writer) {
 		_, _ = out.Write(append(line, '\n'))
 	}
 	rooms, limit := map[string]*room.Room{}, 0
-	open := func(name string) (*room.Room, error) {
+	open := func(name string) *room.Room {
 		if r := rooms[name]; r != nil {
-			return r, nil
+			return r
 		}
-		r, err := room.New(func(limited bool) { say(answer{Room: name, Limited: &limited}) })
-		if err != nil {
-			return nil, err
-		}
+		r := room.New(func(limited bool) { say(answer{Room: name, Limited: &limited}) })
 		r.Limit(limit)
 		rooms[name] = r
-		return r, nil
+		return r
 	}
 	defer func() {
 		for _, r := range rooms {
@@ -87,11 +84,7 @@ func serve(in io.Reader, out io.Writer) {
 		default:
 			continue
 		}
-		r, err := open(o.Room)
-		if err != nil {
-			say(answer{N: o.N, Error: err.Error()})
-			continue
-		}
+		r := open(o.Room)
 		switch o.Do {
 		case "join":
 			// Takes up to 2 seconds, and others must not wait for it.
