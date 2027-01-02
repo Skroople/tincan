@@ -7,10 +7,15 @@ import {
 import { randomId } from '../crypto'
 import { playEffect } from '../effects'
 import { notify } from '../notify'
+import { Mic } from '../mic'
+import { Voices } from '../voices'
+import { initialVoice, isMuted, micOpen } from '../voice-state'
+import { GroupCall, type GroupCallState } from './call'
 import { GroupFiles, groupFile, type FileProgress } from './files'
 import { webRtc } from './link'
 import { openMeeting } from './meeting'
 import { GroupNode, type NodeState, type NodeTools } from './node'
+import { voiceRtc } from './voice-rtc'
 
 export interface GroupState extends NodeState {
   me: string
@@ -20,9 +25,11 @@ export interface GroupState extends NodeState {
   files: Record<string, FileProgress>
   notice: string | null
   autoHost: boolean
+  call: GroupCallState
 }
 
 const PAGE = 100
+const noCall: GroupCallState = { phase: 'idle', people: [], possible: false, voice: initialVoice, joinedAt: null }
 const SHOWN = 300
 const FILE_PROBLEMS: Record<string, string> = {
   'too-big': 'Files in groups can be up to 2 GB.', 'no-space': 'This is larger than the space for group files.'
@@ -34,6 +41,10 @@ export class GroupSession implements ChatSource {
   private listeners = new Set<() => void>()
   private node: GroupNode
   private files: GroupFiles
+  readonly call: GroupCall
+  private voices = new Voices()
+  private mic: Mic | null = null
+  private myLevel = -100
   private last: LastSeen
   private arrived: GroupItem[] = []
   private telling: ReturnType<typeof setTimeout> | undefined
@@ -43,16 +54,23 @@ export class GroupSession implements ChatSource {
   private constructor(public record: GroupRecord, private settings: Settings, private tools: NodeTools) {
     this.state = {
       me: record.me, chat: emptyChat, loaded: false, uploads: [], files: {}, notice: null, autoHost: record.autoHost,
-      phase: record.removed ? 'removed' : 'offline', host: null, online: [], roster: record.roster
+      phase: record.removed ? 'removed' : 'offline', host: null, online: [], roster: record.roster, call: noCall
     }
     this.last = new LastSeen(this.id, (tools.now ?? Date.now)() + record.clock)
     this.node = new GroupNode(record, tools, {
-      state: (s) => { this.set(s); void this.saveProfile() },
+      state: (s) => { this.set(s); this.call?.nodeChanged(); void this.saveProfile() },
       items: (items, sent) => this.received(items, sent),
       record: (next) => { this.record = next; this.set({ autoHost: next.autoHost }) }
     })
     this.files = new GroupFiles(this.node, tools.store, this.id,
       (id, progress) => this.set({ files: { ...this.state.files, [id]: progress } }))
+    this.call = new GroupCall(this.node, {
+      rtc: voiceRtc, mic: () => this.openMic(), hear: (id, track, aloud) => this.voices.set(id, track, aloud)
+    }, {
+      state: (call) => { this.set({ call }); this.applyVoice() },
+      started: () => {}, joined: () => {}, left: () => {}, ended: () => {}
+    })
+    if (settings.micMode === 'push-to-talk') this.call.act({ a: 'push-to-talk', on: true })
   }
 
   static async open(record: GroupRecord, settings: Settings,
@@ -67,6 +85,8 @@ export class GroupSession implements ChatSource {
   close = () => {
     window.removeEventListener('pagehide', this.close)
     clearTimeout(this.telling)
+    this.call.close()
+    this.voices.close()
     this.node.close()
     this.files.close()
   }
@@ -104,8 +124,37 @@ export class GroupSession implements ChatSource {
     return chosen ?? placeHue(roster ? [...roster.members, ...roster.removed].indexOf(id) : 0)
   }
 
+  // ---- the call's sound ----
+
+  /** How loud someone is right now, in dB. */
+  level(id: string) { return id === this.state.me ? this.myLevel : this.voices.level(id) }
+
+  private async openMic() {
+    try {
+      const mic = await Mic.start(this.settings)
+      this.mic = mic
+      mic.onLevel = (level) => { this.myLevel = level.open ? level.db : -100 }
+      mic.onProblem = (problem) => this.notice(problem)
+      this.applyVoice()
+      return { track: mic.track, stop: () => { mic.stop(); if (this.mic === mic) { this.mic = null; this.myLevel = -100 } } }
+    } catch {
+      this.notice('Your microphone could not be opened. You can hear the call, but they cannot hear you.')
+      return null
+    }
+  }
+  private applyVoice() {
+    const { voice } = this.state.call
+    this.mic?.allow(micOpen(voice))
+    if (this.mic) this.mic.track.enabled = !isMuted(voice)
+    this.voices.route({ volume: this.settings.outputVolume, speakerId: this.settings.speakerId, deafened: voice.deafened })
+  }
+
   applySettings(settings: Settings) {
+    const pushToTalk = settings.micMode === 'push-to-talk'
     this.settings = settings
+    if (pushToTalk !== this.state.call.voice.pushToTalk) this.call.act({ a: 'push-to-talk', on: pushToTalk })
+    this.applyVoice()
+    this.mic?.update(settings).catch(() => this.notice('That microphone could not be opened.'))
     void this.saveProfile()
     this.set({})
   }

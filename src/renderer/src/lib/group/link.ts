@@ -37,9 +37,9 @@ export const MAX_MESSAGE_BYTES = 256 * 1024
 
 const SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.cloudflare.com:3478' }]
 const GATHER_MS = 2000
-const CONNECT_MS = 15_000
+export const CONNECT_MS = 15_000
 /** A short break is normal on Wi-Fi. */
-const LOST_MS = 5000
+export const LOST_MS = 5000
 /** Little is handed to the browser at a time, so a picture does not wait behind much of a large file. */
 const FULL_BYTES = 1024 * 1024
 const LOW_BYTES = 256 * 1024
@@ -47,6 +47,27 @@ const LOW_BYTES = 256 * 1024
 const open = new Set<RTCPeerConnection>()
 // Tells the others at once when Tincan quits. Without it they notice after several seconds.
 globalThis.window?.addEventListener('pagehide', () => { for (const pc of open) pc.close() })
+
+export function newConnection() {
+  const pc = new RTCPeerConnection({ iceServers: SERVERS })
+  open.add(pc)
+  return pc
+}
+export function dropConnection(pc: RTCPeerConnection) {
+  open.delete(pc)
+  pc.close()
+}
+/** The description with all addresses, so that one message each way is enough. */
+export async function describe(pc: RTCPeerConnection) {
+  await pc.setLocalDescription()
+  await new Promise<void>((done) => {
+    const check = () => { if (pc.iceGatheringState === 'complete') done() }
+    pc.addEventListener('icegatheringstatechange', check)
+    check()
+    setTimeout(done, GATHER_MS)
+  })
+  return pc.localDescription!.sdp
+}
 
 /** Sends in order and waits while the connection is behind. */
 class Pipe {
@@ -72,7 +93,7 @@ class Pipe {
 }
 
 class RtcLink implements Link {
-  readonly pc = new RTCPeerConnection({ iceServers: SERVERS })
+  readonly pc = newConnection()
   // Both sides open the same two, so neither has to be announced.
   private chat = new Pipe(this.pc.createDataChannel('chat', { negotiated: true, id: 1 }))
   private files = new Pipe(this.pc.createDataChannel('files', { negotiated: true, id: 2 }))
@@ -85,7 +106,6 @@ class RtcLink implements Link {
 
   constructor() {
     const { pc, chat, files } = this
-    open.add(pc)
     this.ready.catch(() => {})
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'failed') this.end()
@@ -136,8 +156,7 @@ class RtcLink implements Link {
   private drop() {
     this.over = true
     clearTimeout(this.timer)
-    open.delete(this.pc)
-    this.pc.close()
+    dropConnection(this.pc)
   }
 
   send(message: LinkMessage) { return this.chat.send(JSON.stringify(message)) }
@@ -150,26 +169,13 @@ class RtcLink implements Link {
       setTimeout(() => { if (!this.over) this.drop() }, 500)
     })
   }
-
-  /** The description with all addresses, so that one message each way is enough. */
-  async describe() {
-    const { pc } = this
-    await pc.setLocalDescription()
-    await new Promise<void>((done) => {
-      const check = () => { if (pc.iceGatheringState === 'complete') done() }
-      pc.addEventListener('icegatheringstatechange', check)
-      check()
-      setTimeout(done, GATHER_MS)
-    })
-    return pc.localDescription!.sdp
-  }
 }
 
 export const webRtc: Rtc = {
   async offer() {
     const link = new RtcLink()
     return {
-      sdp: await link.describe(),
+      sdp: await describe(link.pc),
       cancel: () => link.end(),
       accept: async (sdp) => {
         link.wait(CONNECT_MS)
@@ -182,7 +188,7 @@ export const webRtc: Rtc = {
     const link = new RtcLink()
     try {
       await link.pc.setRemoteDescription({ type: 'offer', sdp })
-      const answer = await link.describe()
+      const answer = await describe(link.pc)
       link.wait(CONNECT_MS)
       return { sdp: answer, link: link.ready }
     } catch (error) {

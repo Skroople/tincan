@@ -51,6 +51,8 @@ export function Group({ session, menu, update, onSettings, onLeave }: {
         <div className="controls hosting">
           {/* Without a list there is no chat yet, so the chat's place says what is going on. */}
           {roster && status}
+          {state.call.phase !== 'idle' ? <button aria-label="Leave" onClick={() => session.call.leave()}>Leave</button>
+            : state.call.possible && members.length > 1 && <button onClick={() => void session.call.join()}>{state.call.people.length ? 'Join call' : 'Start call'}</button>}
           <button className="control" aria-label="Settings" title="Settings" onClick={onSettings}><Gear /></button>
         </div>
       </section>

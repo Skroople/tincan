@@ -1,9 +1,9 @@
 // Runs real copies of Tincan against a local server and checks that groups work between them.
-// Usage: npm run build, then node scripts/groups.mjs [chat] [file] [host]. Without names it runs all three parts.
+// Usage: npm run build, then node scripts/groups.mjs [chat] [file] [host] [voice]. Without names it runs all parts.
 // Set TINCAN_APP to test a packaged program instead of the build in out/.
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs'
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -65,6 +65,47 @@ async function connect(port) {
   }
 }
 
+/** What each person says: their own tone, a quarter of a second on and off. */
+const toneOf = (name) => 600 + 200 * NAMES.indexOf(name)
+function toneFile(name) {
+  const rate = 48000, sound = Buffer.alloc(44 + rate * 4)
+  sound.write('RIFF'); sound.writeUInt32LE(36 + rate * 4, 4); sound.write('WAVEfmt ', 8); sound.writeUInt32LE(16, 16)
+  sound.writeUInt16LE(1, 20); sound.writeUInt16LE(1, 22); sound.writeUInt32LE(rate, 24); sound.writeUInt32LE(rate * 2, 28)
+  sound.writeUInt16LE(2, 32); sound.writeUInt16LE(16, 34); sound.write('data', 36); sound.writeUInt32LE(rate * 4, 40)
+  for (let i = 0; i < rate * 2; i++) {
+    const on = i % (rate / 2) < rate / 4
+    sound.writeInt16LE(on ? Math.round(9000 * Math.sin((2 * Math.PI * toneOf(name) * i) / rate)) : 0, 44 + i * 2)
+  }
+  const path = join(temp, `${toneOf(name)}.wav`)
+  writeFileSync(path, sound)
+  return path
+}
+/** Runs in each page before Tincan: keeps its connections, to listen to what really arrives on them. */
+const LISTEN = `(() => {
+  const Real = RTCPeerConnection, all = new Set()
+  window.RTCPeerConnection = class extends Real { constructor(...a) { super(...a); all.add(this) } }
+  let context
+  const ears = new Map()
+  window.arriving = () => [...all].filter((pc) => pc.connectionState === 'connected').flatMap((pc) => pc.getReceivers()).filter((r) => r.track.kind === 'audio')
+  window.hearing = async (ms, tones) => {
+    context ??= new AudioContext()
+    for (const { track } of arriving()) if (!ears.has(track)) {
+      const ear = context.createAnalyser()
+      ear.fftSize = 4096
+      context.createMediaStreamSource(new MediaStream([track])).connect(ear)
+      ears.set(track, ear)
+    }
+    const heard = new Set(), bins = new Float32Array(2048)
+    for (const end = performance.now() + ms; performance.now() < end; await new Promise((r) => setTimeout(r, 40))) {
+      for (const { track } of arriving()) {
+        ears.get(track)?.getFloatFrequencyData(bins)
+        for (const tone of tones) if (ears.has(track) && bins[Math.round(tone * 4096 / context.sampleRate)] > -60) heard.add(tone)
+      }
+    }
+    return [...heard].sort((a, b) => a - b).join()
+  }
+})()`
+
 class Person {
   constructor(name, port) { Object.assign(this, { name, port, profile: `groups${process.pid}x${port}` }) }
 
@@ -72,12 +113,18 @@ class Person {
     const program = process.env.TINCAN_APP
     this.app = spawn(program ?? createRequire(import.meta.url)('electron'), [
       ...(program ? [] : ['.']), `--remote-debugging-port=${this.port}`, `--inspect=${this.port + 50}`,
-      '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', ...(process.platform === 'linux' ? ['--no-sandbox'] : [])
+      '--hidden', '--mute-audio', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${toneFile(this.name)}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])
     ], { env: { ...process.env, TINCAN_PROFILE: this.profile }, stdio: 'ignore' })
     started.push(this.app)
     Object.assign(this, await connect(this.port))
     this.main = await connect(this.port + 50)
     profiles.push(await this.main.run(`process.mainModule.require('electron').app.getPath('userData')`))
+    await this.send('Page.enable')
+    await this.send('Page.addScriptToEvaluateOnNewDocument', { source: LISTEN })
+    // Noise suppression removes a steady tone.
+    await this.run(`tincan.loadSettings().then((s) => tincan.saveSettings({ ...s, noiseSuppression: false }))`)
+    await this.send('Page.reload')
+    await this.until(`!!window.hearing`)
     await this.fill('input[name=name]', this.name)
     await this.click('Continue')
     await this.sees('Start a group or join one')
@@ -140,6 +187,16 @@ class Person {
     await this.enterCode(code)
     await this.sees('Join this group?')
     await this.click('Join')
+  }
+  /** Waits until exactly these people are heard. */
+  async hears(others, ms = 2000) {
+    const wanted = others.map((p) => toneOf(p.name)).sort((a, b) => a - b).join(), tones = NAMES.map(toneOf)
+    let heard
+    for (const end = Date.now() + ms; ;) {
+      heard = await this.run(`hearing(700, ${JSON.stringify(tones)})`)
+      if (heard === wanted) return
+      if (Date.now() > end) throw new Error(`${this.name} hears ${heard || 'nothing'} instead of ${wanted || 'nothing'}`)
+    }
   }
   /** All of the app's processes, in MB. */
   memory() {
@@ -288,6 +345,21 @@ const parts = {
       await rest[1].say('written without a server')
       await everyone(all.slice(1), 'written without a server')
     })
+  },
+
+  async voice() {
+    const all = await people(3)
+    const [ada, can, deniz] = all
+    const code = await ada.startGroup('Voices')
+    for (const p of all.slice(1)) await p.join(code)
+    for (const p of all) await p.until(`document.querySelectorAll('.person').length === 3`, 30000, 'three people')
+    await ada.click('Start call')
+    await ada.until(`!!document.querySelector('button[aria-label="Leave"]')`, 5000, 'the call')
+    for (const p of [can, deniz]) await timed(`${p.name} joins and hears the others`, async () => {
+      await p.click('Join call')
+      await p.hears(p === can ? [ada] : [ada, can], 3000)
+    })
+    for (const p of all) await timed(`${p.name} hears exactly the others`, () => p.hears(all.filter((o) => o !== p)))
   }
 }
 
