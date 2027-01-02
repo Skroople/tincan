@@ -18,6 +18,11 @@
 * { box-sizing: border-box; scrollbar-width: thin; }
 html, body, #root { height: 100%; margin: 0; }
 #root { display: flex; flex-direction: column; }
+/* The bar to drag the window by, beside the buttons Windows draws. It has no height where the system has its own bar. */
+#root::before {
+  content: 'Tincan'; flex: none; height: env(titlebar-area-height, 0px); overflow: hidden; padding-left: 20px;
+  color: var(--soft); font-size: 13px; font-weight: 550; line-height: env(titlebar-area-height, 0px); app-region: drag;
+}
 body { overflow: hidden; }
 h1, h2, p, fieldset, ul { margin: 0; padding: 0; border: 0; }
 h1 { font-size: 30px; font-weight: 600; line-height: 1.12; letter-spacing: -0.02em; text-wrap: balance; }
@@ -219,7 +224,7 @@ progress::-webkit-progress-value { background: var(--you); border-radius: 4px; t
 
 /* dialogs */
 .others { margin-left: -18px; }
-dialog { width: min(560px, calc(100vw - 24px)); max-height: calc(100vh - 24px); padding: 0 24px 24px; border: 0; border-radius: 22px; color: inherit; background: var(--tile); box-shadow: 0 24px 80px #000; }
+dialog { --bar: env(titlebar-area-height, 0px); top: var(--bar); width: min(560px, calc(100vw - 24px)); max-height: calc(100vh - 24px - var(--bar)); padding: 0 24px 24px; border: 0; border-radius: 22px; color: inherit; background: var(--tile); box-shadow: 0 24px 80px #000; }
 dialog:focus { outline: none; }
 dialog.wide { width: min(820px, calc(100vw - 24px)); }
 dialog::backdrop { background: #000a; }
@@ -274,8 +279,8 @@ input.your-name { color: var(--you); font-weight: 600; }
 .options { display: flex; flex-wrap: wrap; align-items: end; gap: 14px 22px; margin: 20px 0 10px; }
 .options .check { min-height: 40px; }
 .options .main { margin-left: auto; min-width: 96px; }
-dialog.full { width: auto; max-width: 96vw; max-height: 96vh; padding: 0; background: none; box-shadow: none; overflow: visible; }
-dialog.full img { display: block; max-width: 92vw; max-height: 86vh; border-radius: 14px; }
+dialog.full { width: auto; max-width: 96vw; max-height: calc(96vh - var(--bar)); padding: 0; background: none; box-shadow: none; overflow: visible; }
+dialog.full img { display: block; max-width: 92vw; max-height: calc(86vh - var(--bar)); border-radius: 14px; }
 dialog.full button { margin-top: 12px; }
 
 /* narrow: the room sits above the chat */

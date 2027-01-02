@@ -88,6 +88,10 @@ function createWindow() {
   window = new BrowserWindow({
     width: 980, height: 720, minWidth: 420, minHeight: 480, show: false, icon,
     backgroundColor: '#000000', autoHideMenuBar: true, title: 'Tincan',
+    // The page draws the bar itself, see #root::before in style.css. Windows adds only the three buttons, in the app's colours.
+    ...(process.platform === 'win32' && {
+      titleBarStyle: 'hidden' as const, titleBarOverlay: { color: '#000000', symbolColor: '#b0b0b0', height: 34 }
+    }),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'), contextIsolation: true, sandbox: true, nodeIntegration: false,
       // Voice and key handling must keep working while another app is in front.
