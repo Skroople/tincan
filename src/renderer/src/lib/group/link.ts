@@ -1,4 +1,5 @@
 import type { GroupItem, Roster } from '../../../../../shared/group'
+import type { CallMessage } from './call-messages'
 
 export type LinkMessage =
   | { t: 'roster'; roster: Roster }
@@ -10,6 +11,7 @@ export type LinkMessage =
   | { t: 'items'; items: GroupItem[] }
   | { t: 'have'; ids: [id: string, sig: string][] }
   | FileMessage
+  | CallMessage
 export type FileMessage =
   /** `item` is the message that has the file, which shows that it was meant for the group. */
   | { t: 'chunk-get'; n: number; item: string; file: string; i: number }

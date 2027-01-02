@@ -293,3 +293,18 @@ test('3,000 messages reach a new member in a few seconds, in messages that fit',
   expect(Date.now() - t).toBeLessThan(10_000)
   expect(net.largest).toBeLessThan(200 * 1024 + 1024)
 }, 20_000)
+
+test('a call message reaches the other PC, and a PC without calls ignores it', async () => {
+  const net = new FakeNetwork()
+  const [ada, can] = await group(net, ['Ada', 'Can'])
+  const nobody = { t: 'call' as const, people: [], lines: [null, null, null, null, null] }
+  void ada.node.links.get(can.me)!.send(nobody)
+  await can.say('hi')
+  await have([ada, can], 'hi')
+
+  const got: unknown[] = []
+  can.node.call = { message: (from, m) => got.push([from, m]), links: () => {} }
+  void ada.node.links.get(can.me)!.send(nobody)
+  await until(() => got.length, 'the call message')
+  expect(got).toEqual([[ada.me, nobody]])
+})

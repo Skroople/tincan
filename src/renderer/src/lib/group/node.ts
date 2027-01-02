@@ -32,6 +32,8 @@ export interface NodeEvents {
 }
 /** What moves files. See files.ts. */
 export interface FileHooks { message(from: string, m: FileMessage): void; piece(from: string, p: ArrayBuffer): void; links(): void }
+/** What runs the call. See call.ts. `links` is called when connections come or go. */
+export interface CallHooks { message(from: string, m: unknown): void; links(): void }
 export interface Draft { kind: GroupItem['kind']; body: string; target?: string; id?: string }
 
 const PATIENCE_MS = 5000
@@ -62,6 +64,7 @@ export class GroupNode {
   state: NodeState
   readonly links = new Map<string, Link>()
   files: FileHooks | null = null
+  call: CallHooks | null = null
 
   private role: 'guest' | 'host' = 'guest'
   private meeting: MeetingPoint | null = null
@@ -204,6 +207,7 @@ export class GroupNode {
     this.links.clear()
     for (const link of links) link.close()
     this.files?.links()
+    this.call?.links()
   }
 
   private enter(role: 'guest' | 'host') {
@@ -407,18 +411,22 @@ export class GroupNode {
       closed: () => this.dropped(id, link)
     })
     this.files?.links()
+    this.call?.links()
   }
 
   private dropped(id: string, link: Link) {
     if (this.links.get(id) !== link) return
     this.links.delete(id)
     this.files?.links()
+    this.call?.links()
     if (this.role === 'host') this.tellOnline()
     else this.look()
   }
 
   private async received(from: string, link: Link, m: LinkMessage) {
     if (this.links.get(from) !== link) return
+    // In order with the member list, which decides who counts.
+    if (m.t.startsWith('call')) return this.call?.message(from, m)
     switch (m.t) {
       case 'roster': return this.applyRoster(m.roster)
       case 'online': {
