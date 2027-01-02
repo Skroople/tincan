@@ -22,12 +22,13 @@ export class Person {
   node!: GroupNode
   shown = new Map<string, GroupItem & { sent: boolean }>()
   phases: string[] = []
+  changed = () => {}
   constructor(readonly name: string, public record: GroupRecord, readonly pc: FakePc, readonly store: GroupStore, readonly dir: string) { this.open() }
   /** Like starting Tincan again. */
   open() {
     this.node?.close()
     this.node = new GroupNode(this.record, { store: this.store, meeting: this.pc.meeting, rtc: this.pc.rtc, now: this.pc.now, patience: PATIENCE }, {
-      state: (s) => { if (this.phases.at(-1) !== s.phase) this.phases.push(s.phase) },
+      state: (s) => { if (this.phases.at(-1) !== s.phase) this.phases.push(s.phase); this.changed() },
       items: (items, sent) => { for (const i of items) this.shown.set(i.id, { ...i, sent }) },
       record: (r) => { this.record = r }
     })

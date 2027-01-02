@@ -92,7 +92,7 @@ export class GroupNode {
 
   private get code() { return this.record.code }
   private get group() { return this.record.code.group }
-  private get me() { return this.record.me }
+  get me() { return this.record.me }
   private get roster() { return this.record.roster }
   private get context(): Context { const { code, me, key, roster } = this.record; return { code, me, key, roster } }
   private get patience() { return this.tools.patience ?? PATIENCE_MS }
