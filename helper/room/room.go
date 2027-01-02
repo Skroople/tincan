@@ -313,7 +313,7 @@ func (r *Room) plan(passed time.Duration) {
 			} else if line == soundIn {
 				what = sound
 			}
-			wishes = append(wishes, wish{viewer: id, kind: what, low: low, high: high, had: o.level(name), out: o})
+			wishes = append(wishes, wish{viewer: id, kind: what, low: low, high: high, had: o.level(name), calm: now.After(m.link.settled), out: o})
 			places[o] = place{o, from, name}
 		}
 	}

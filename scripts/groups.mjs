@@ -771,6 +771,9 @@ const parts = {
       check(slow.still < 1500, `its picture never stands still for long: ${slow.still} ms at most`)
       check(fast.height === 1080 && fast.fps >= 50, `the others keep the large one: ${fast.height}p, ${fast.fps} fps`)
       check(await deniz.hears([ada, can, ece], 3000).then(() => true, () => false), 'the slow viewer hears everyone')
+      road.mbps = 1
+      await wait(12_000)
+      check(await deniz.hears([ada, can, ece], 3000).then(() => true, () => false), 'with 1 Mbps the viewer still hears everyone')
       road.mbps = 100
       await timed('a faster connection brings the large size', () => deniz.until(`arrives(1000).then((s) => s?.height === 1080)`, 75000, '1080p'))
     } finally { road.close() }

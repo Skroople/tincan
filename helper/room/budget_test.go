@@ -257,9 +257,14 @@ func TestSmallPictureDoesNotVanishOverAGuess(t *testing.T) {
 	for _, c := range []struct {
 		had     level
 		carries int
+		calm    bool
 		want    level
-	}{{lowLevel, 1.8 * mega, lowLevel}, {lowLevel, 1.4 * mega, lowLevel}, {lowLevel, 1.3 * mega, nothing}, {nothing, 1.8 * mega, nothing}} {
-		wishes := []wish{{viewer: "a", kind: screen, low: 3 * mega, high: 12 * mega, had: c.had}}
+	}{
+		{lowLevel, 1.8 * mega, false, lowLevel}, {lowLevel, 1.4 * mega, false, lowLevel}, {lowLevel, 1.3 * mega, false, nothing},
+		// Without trouble, an old guess does not count.
+		{lowLevel, 1.3 * mega, true, lowLevel}, {nothing, 1.8 * mega, true, nothing},
+	} {
+		wishes := []wish{{viewer: "a", kind: screen, low: 3 * mega, high: 12 * mega, had: c.had, calm: c.calm}}
 		if got, _ := share(wishes, map[string]int{"a": c.carries}, 0); got.levels[0] != c.want {
 			t.Errorf("had %d and carries %d: got %d, not %d", c.had, c.carries, got.levels[0], c.want)
 		}

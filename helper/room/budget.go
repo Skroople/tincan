@@ -1,6 +1,9 @@
 package room
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 const (
 	startAllowed = 5_000_000
@@ -102,6 +105,7 @@ type wish struct {
 	kind      kind
 	low, high int
 	had       level
+	calm      bool // this viewer's connection had no trouble lately
 	out       *out
 }
 
@@ -135,9 +139,11 @@ func share(wishes []wish, links map[string]int, limit int) (given, bool) {
 			most, mostInAll := float64(carries), 0.87*float64(limit)
 			if w.had >= to {
 				most, mostInAll = 1.15*most, float64(limit)
-				// A guess that was halved once must not take the last picture away, also when it just grew a little. If it is really too much, the next
-				// guess is lower still.
-				if to == lowLevel {
+				// Only trouble takes the last picture away, and not at the first sign of it: a guess that was halved once
+				// may be too low. If it is really too much, the next guess is lower still.
+				if to == lowLevel && w.calm {
+					most = math.Inf(1)
+				} else if to == lowLevel {
 					most = 2.25 * float64(carries)
 				}
 			}
