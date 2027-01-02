@@ -56,8 +56,8 @@ export function Group({ session, talkKey, menu, update, onSettings, onLeave }: {
     if (id === me && waitingForKey) return `Hold ${talkKey ?? 'your key'} to talk`
     if (id === me) return id === host ? 'You, host' : 'You'
     if (!online.includes(id) && !inTheCall(id)) return 'Offline'
-    if (inCall && !inTheCall(id)) return id === host ? 'Host, not in the call' : 'Not in the call'
-    if (!inCall && inTheCall(id)) return id === host ? 'Host, in the call' : 'In the call'
+    if (inCall && !inTheCall(id)) return id === host ? 'Host, not in call' : 'Not in call'
+    if (!inCall && inTheCall(id)) return id === host ? 'Host, in call' : 'In call'
     return id === host ? 'Host' : inCall ? '' : 'Online'
   }
   const person = (id: string) => {

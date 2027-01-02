@@ -105,7 +105,7 @@ input.hue:active::-webkit-slider-thumb { scale: 1.15; }
 .label { position: absolute; inset: auto 0 0; display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; padding: 16px 20px; }
 .label strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 30px; font-weight: 600; line-height: 1.2; letter-spacing: -0.02em; }
 .status { flex: none; display: flex; align-items: center; gap: 8px; min-height: 30px; color: var(--soft); }
-.status svg { color: var(--text); }
+.status svg { flex: none; color: var(--text); }
 .person::after { content: ''; position: absolute; inset: 0; border: 2px solid var(--own); border-radius: inherit; opacity: calc(var(--level) * 1.8); pointer-events: none; }
 .person.you { --level: var(--you-level, 0); }
 .person.them { --level: var(--them-level, 0); }
@@ -139,10 +139,13 @@ input.hue:active::-webkit-slider-thumb { scale: 1.15; }
 .people[data-many='true'] .person:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .people[data-many='true'] .label { flex-direction: column; align-items: flex-start; gap: 0; padding: 12px 14px; }
 .people[data-many='true'] .label strong { max-width: 100%; font-size: 18px; letter-spacing: 0; }
-.people[data-many='true'] .status { min-height: 0; font-size: 14px; }
+.people[data-many='true'] .status { max-width: 100%; min-height: 21px; font-size: 14px; }
 .person[data-away='true'] strong { color: var(--soft); }
 .hosting { flex-wrap: wrap; }
 .hosting p { flex: 1 1 130px; padding-left: 10px; }
+.what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* In the narrow column the text has its own line above the buttons. */
+.hosting p:has(~ button:not(.control)) { flex-basis: 100%; }
 .hosting .note { padding-left: 4px; }
 .lobby { margin: auto; display: grid; gap: 18px; justify-items: start; max-width: 400px; padding: 32px; font-size: 18px; text-wrap: pretty; }
 .call-bar { flex: none; display: flex; align-items: center; gap: 8px; margin: 10px 10px 0; padding: 6px 6px 6px 18px; border-radius: 16px; background: var(--raised); }
@@ -300,7 +303,8 @@ dialog.full button { margin-top: 12px; }
   .people[data-many='true'] .label { padding: 7px 12px; align-items: flex-start; }
   .people[data-many='true'] .label strong { font-size: 15px; }
   .people[data-many='true'] .status { font-size: 13px; }
-  .hosting { min-height: 42px; }
+  .hosting { min-height: 42px; flex-wrap: nowrap; }
+  .hosting p:has(~ button:not(.control)) { flex: 1 1 0; }
   .file .note { white-space: normal; }
   .file-name { flex: 1 1 90px; }
   .label, .app[data-layout='screen'] .person[data-camera='false'] .label { padding: 10px 14px; align-items: center; }

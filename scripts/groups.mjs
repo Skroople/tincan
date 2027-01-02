@@ -423,7 +423,7 @@ const parts = {
     await deniz.click('Call')
     await can.click('Answer')
     await timed('answering a call leaves the group call', () =>
-      Promise.all([can.hears([deniz], 8000), deniz.hears([can], 8000), ada.hears([], 8000), ada.until(`!${inText('In the call')} && ${inText('Not in the call')}`, 5000, 'that Can left')]))
+      Promise.all([can.hears([deniz], 8000), deniz.hears([can], 8000), ada.hears([], 8000), ada.until(`!${inText('In call')} && ${inText('Not in call')}`, 5000, 'that Can left')]))
     check(await can.run('microphones()') === 1, 'one microphone is open')
   }
 }

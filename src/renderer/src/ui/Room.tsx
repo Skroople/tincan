@@ -59,7 +59,7 @@ export function Person({ name, side, note, away, camera, muted, deafened, sharin
       <div className="label">
         <strong title={name}>{name}</strong>
         <span className="status">
-          {note}
+          {note && <span className="what" title={note}>{note}</span>}
           {sharing && <MonitorUp size={18} aria-label="Sharing the screen" />}
           {deafened ? <HeadphoneOff size={18} aria-label="Deafened" /> : muted ? <MicOff size={18} aria-label="Muted" /> : null}
         </span>
