@@ -234,3 +234,12 @@ These replace what is written above where the two differ.
 4. On disk, texts, names, files and keys are encrypted. Times, sizes and random IDs are not, so the app can find messages without opening all of them.
 5. Someone who leaves a group keeps a place in it until the creator removes them.
 6. The public app uses the project owner's server as the meeting point. Another one can be entered under More options.
+
+## Changes approved with stage 3
+
+These replace what is written above where the two differ.
+
+1. The Go helper program waits until stage 4. Its job is passing on video without re-encoding, and voice does not need that. In stage 3 the host's Tincan passes on the voices itself.
+2. A call goes on when the host leaves only the call. It ends when they stop hosting or quit. While others talk, the host sees who is in the call.
+3. After a short network break, people return to the call by themselves for up to 20 seconds.
+4. Calls need 0.5.0 on both sides. Older versions keep chatting in the group and do not see calls.

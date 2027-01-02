@@ -70,6 +70,8 @@ export class GroupNode {
   private meeting: MeetingPoint | null = null
   /** Hosts at the meeting point, by connection. */
   private hosts: number[] = []
+  /** The hosts it is asking now. */
+  private asked: number[] = []
   private doors = new Map<number, ReturnType<typeof knock>>()
   private guests = new Map<number, ReturnType<typeof answerGuest>>()
   /** Changes when what is being tried is no longer wanted. */
@@ -248,7 +250,8 @@ export class GroupNode {
     const fresh = hosts.filter((id) => !this.hosts.includes(id))
     this.hosts = hosts
     if (this.role === 'host') for (const id of fresh) void this.compareWith(id)
-    else if (!this.busy) void this.tryHosts()
+    // A host that left does not answer, so there is no point in waiting for it.
+    else if (!this.busy || !this.asked.some((id) => hosts.includes(id))) void this.tryHosts()
   }
 
   private async tryHosts() {
@@ -256,6 +259,7 @@ export class GroupNode {
     if (!meeting || this.role !== 'guest' || this.state.host) return
     const turn = ++this.turn
     this.busy = true
+    this.asked = hosts
     clearTimeout(this.again)
     if (hosts.length && ['offline', 'off', 'nobody'].includes(this.state.phase)) this.set({ phase: 'looking' })
     try {

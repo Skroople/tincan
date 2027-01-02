@@ -37,6 +37,8 @@ export const MAX_MESSAGE_BYTES = 256 * 1024
 
 const SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.cloudflare.com:3478' }]
 const GATHER_MS = 2000
+/** How long to wait for more addresses once a public one is known. An adapter without internet would take all of `GATHER_MS`. */
+const MORE_MS = 200
 export const CONNECT_MS = 15_000
 /** A short break is normal on Wi-Fi. */
 export const LOST_MS = 5000
@@ -63,6 +65,7 @@ export async function describe(pc: RTCPeerConnection) {
   await new Promise<void>((done) => {
     const check = () => { if (pc.iceGatheringState === 'complete') done() }
     pc.addEventListener('icegatheringstatechange', check)
+    pc.addEventListener('icecandidate', ({ candidate }) => { if (candidate?.type === 'srflx') setTimeout(done, MORE_MS) })
     check()
     setTimeout(done, GATHER_MS)
   })

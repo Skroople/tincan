@@ -1,6 +1,8 @@
 // Runs real copies of Tincan against a local server and checks that groups work between them.
-// Usage: npm run build, then node scripts/groups.mjs [chat] [file] [host] [voice] [switch] [quit]. Without names it runs all parts.
-// Set TINCAN_APP to test a packaged program instead of the build in out/.
+// Usage: npm run build, then node scripts/groups.mjs [chat] [file] [host] [voice] [switch] [quit] [six] [old]. Without names it runs all parts.
+// MINUTES=10 makes the part `six` end with a call of that length.
+// OLD=<folder with a build of version 0.4.1> runs the part `old`.
+// Set TINCAN_APP to test a packaged program. It must be built with enableNodeCliInspectArguments: true, unlike the released one.
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs'
@@ -92,6 +94,7 @@ const LISTEN = `(() => {
   window.microphones = () => opened.filter((t) => t.readyState === 'live').length
   let context
   const ears = new Map()
+  window.everyone = () => [...all]
   window.arriving = () => [...all].filter((pc) => pc.connectionState === 'connected').flatMap((pc) => pc.getReceivers()).filter((r) => r.track.kind === 'audio')
   window.hearing = async (ms, tones) => {
     context ??= new AudioContext()
@@ -110,15 +113,37 @@ const LISTEN = `(() => {
     }
     return [...heard].sort((a, b) => a - b).join()
   }
+  /** For each tone: when it was last heard, and the longest silence, in ms. */
+  window.watch = async (ms, tones) => {
+    await hearing(0, tones)
+    const start = Date.now(), last = tones.map(() => start), gap = tones.map(() => 0), bins = new Float32Array(2048)
+    const note = (n, now) => { gap[n] = Math.max(gap[n], now - last[n]); last[n] = now }
+    while (Date.now() < start + ms) {
+      for (const { track } of arriving()) {
+        ears.get(track)?.getFloatFrequencyData(bins)
+        tones.forEach((tone, n) => { if (ears.has(track) && bins[Math.round(tone * 4096 / context.sampleRate)] > -60) note(n, Date.now()) })
+      }
+      await new Promise((r) => setTimeout(r, 15))
+    }
+    return { last, gap: gap.map((g, n) => Math.max(g, Date.now() - last[n])) }
+  }
+  /** How much of the received voice was made up because packets came late or not at all. */
+  window.madeUp = async () => {
+    let made = 0, all = 0
+    for (const { track } of arriving()) for (const pc of everyone()) if (pc.getReceivers().some((r) => r.track === track)) {
+      for (const s of (await pc.getStats(track)).values()) if (s.type === 'inbound-rtp') { made += s.concealedSamples - s.silentConcealedSamples; all += s.totalSamplesReceived }
+    }
+    return [made, all]
+  }
 })()`
 
 class Person {
-  constructor(name, port) { Object.assign(this, { name, port, profile: `groups${process.pid}x${port}` }) }
+  constructor(name, port, folder = '.') { Object.assign(this, { name, port, folder, profile: `groups${process.pid}x${port}` }) }
 
   async open() {
     const program = process.env.TINCAN_APP
     this.app = spawn(program ?? createRequire(import.meta.url)('electron'), [
-      ...(program ? [] : ['.']), `--remote-debugging-port=${this.port}`, `--inspect=${this.port + 50}`,
+      ...(program ? [] : [this.folder]), `--remote-debugging-port=${this.port}`, `--inspect=${this.port + 50}`,
       '--hidden', '--mute-audio', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${toneFile(this.name)}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])
     ], { env: { ...process.env, TINCAN_PROFILE: this.profile }, stdio: 'ignore' })
     started.push(this.app)
@@ -204,6 +229,10 @@ class Person {
       if (Date.now() > end) throw new Error(`${this.name} hears ${heard || 'nothing'} instead of ${wanted || 'nothing'}`)
     }
   }
+  /** Cuts this app off from the network, or connects it again. All its connections live in one process. */
+  async network(on) {
+    pause(await this.main.run(`process.mainModule.require('electron').app.getAppMetrics().find((p) => p.serviceName === 'network.mojom.NetworkService').pid`), !on)
+  }
   /** All of the app's processes, in MB. */
   memory() {
     return this.main.run(`process.mainModule.require('electron').app.getAppMetrics().reduce((sum, p) => sum + p.memory.workingSetSize / 1024, 0)`)
@@ -222,10 +251,19 @@ async function server() {
   throw new Error('the local server did not start')
 }
 let port = 9700
-async function people(count) {
-  const all = NAMES.slice(0, count).map((name) => new Person(name, port++))
+async function people(count, folders = []) {
+  const all = NAMES.slice(0, count).map((name, i) => new Person(name, port++, folders[i]))
   await Promise.all(all.map((p) => p.open()))
   return all
+}
+/** Pauses or continues a process. */
+function pause(pid, on) {
+  if (!windows) return process.kill(pid, on ? 'SIGSTOP' : 'SIGCONT')
+  const script = `$t = Add-Type -PassThru -Name P -Namespace T -MemberDefinition '
+    [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h);
+    [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr h);'
+    exit $t::${on ? 'NtSuspendProcess' : 'NtResumeProcess'}((Get-Process -Id ${pid}).Handle)`
+  execFileSync('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { stdio: 'ignore' })
 }
 const everyone = (all, text, ms) => Promise.all(all.map((p) => p.sees(text, ms)))
 
@@ -284,9 +322,12 @@ const parts = {
     })
     await timed('the two-person call went on, and its chat still sends', async () => {
       await can.sees('In a call with Deniz')
+      const writesTo = (p, name) => p.until(`document.querySelector('.composer textarea')?.placeholder.includes('${name}')`, 5000, `the chat with ${name}`)
       await can.click('Show')
+      await writesTo(can, 'Deniz')
       await can.say('only for two')
       await deniz.click('Show')
+      await writesTo(deniz, 'Can')
       await deniz.sees('only for two')
       if (await ada.run(inText('only for two'))) throw new Error('a private message reached the group')
     })
@@ -297,6 +338,7 @@ const parts = {
       await ada.run(`document.querySelector('.members .leave').click()`)
       await gone.sees('You were removed from this group')
       await gone.click('Leave group')
+      await gone.sees('Start a group or join one')
       await gone.join(old)
       await gone.sees('This code no longer works', 30000)
       await ada.until(`document.querySelectorAll('.members li').length === 5`)
@@ -326,7 +368,8 @@ const parts = {
       }
     })
     check(sha(from) === sha(to), 'the received file is identical')
-    check(most - before < 200, `the host needed ${Math.round(most - before)} MB more memory (${Math.round(before)} before)`)
+    // A hidden window frees memory later than a visible one, where it was 150 MB.
+    check(most - before < 350, `the host needed ${Math.round(most - before)} MB more memory (${Math.round(before)} before)`)
   },
 
   async host(local) {
@@ -466,6 +509,112 @@ const parts = {
     await ada.quit()
     await timed('after Quit, the last person sees why the call ended', () => deniz.sees('Ada stopped hosting, so the call ended.', 4000))
     check(!(await deniz.main.run(awake)), 'the PC may sleep again')
+  },
+
+  async six() {
+    const all = await people(6), [ada, can, deniz, ece, ...rest] = all
+    const code = await ada.startGroup('Six')
+    await Promise.all(all.slice(1).map((p) => p.join(code)))
+    for (const p of all) await p.until(`document.querySelectorAll('.person').length === 6`, 30000, 'six people')
+    const inside = `!!document.querySelector('button.leave + .note')?.textContent.includes(':')`
+    await ada.click('Start call')
+    await ada.until(inside, 5000, 'the call')
+    for (const p of all.slice(1)) await timed(`${p.name} joins`, async () => { await p.click('Join call'); await p.until(inside, 2000, 'the call') })
+    await timed('everyone hears exactly the other five', () => Promise.all(all.map((p) => p.hears(all.filter((o) => o !== p), 3000))))
+
+    const cpu = `process.mainModule.require('electron').app.getAppMetrics().reduce((sum, p) => sum + p.cpu.cumulativeCPUUsage, 0)`
+    const cores = await ada.main.run(`process.mainModule.require('os').cpus().length`)
+    const used = await ada.main.run(cpu), at = Date.now()
+    await wait(8000)
+    const load = ((await ada.main.run(cpu)) - used) / ((Date.now() - at) / 1000) / cores * 100
+    check(load <= 5, `the host's app uses ${load.toFixed(1)}% of the processor`)
+
+    let watching = deniz.run(`watch(2500, [${toneOf('Can')}])`)
+    await wait(1000)
+    const muted = Date.now()
+    await can.click('Mute')
+    const late = (await watching).last[0] - muted
+    check(late < 500, `a muted person is silent after ${Math.max(0, late)} ms`)
+    await can.click('Unmute')
+
+    watching = deniz.run(`watch(4000, [${toneOf('Can')}, ${toneOf('Ece')}])`)
+    await wait(1000)
+    await ada.click('Leave')
+    const gaps = (await watching).gap.map((g) => g - 250)
+    check(Math.max(...gaps) < 500, `the others lose ${Math.max(0, ...gaps)} ms when the host leaves the call`)
+    await ada.click('Join call')
+
+    const big = join(temp, 'big.bin'), copy = join(temp, 'copy.bin')
+    const out = openSync(big, 'w')
+    for (let i = 0; i < 300; i++) writeSync(out, randomBytes(1024 * 1024))
+    closeSync(out)
+    const before = await deniz.run('madeUp()')
+    await can.attach(big)
+    await deniz.sees('big.bin', 30000)
+    await deniz.saveTo(copy)
+    await timed('a 300 MB file arrives during the call', async () => {
+      await deniz.click('Save')
+      for (const end = Date.now() + 60000; !existsSync(copy); await wait(200)) if (Date.now() > end) throw new Error('it did not arrive')
+    })
+    const after = await deniz.run('madeUp()'), part = (after[0] - before[0]) / (after[1] - before[1]) * 100
+    check(part < 1, `${part.toFixed(2)}% of the voice was made up meanwhile`)
+
+    const back = () => Promise.all([ece.hears(all.filter((p) => p !== ece), 15000), can.hears(all.filter((p) => p !== can), 15000)])
+    await ece.network(false)
+    await ece.hears([], 5000)
+    await wait(5000)
+    await ece.network(true)
+    await timed('a person is back after 8 s without a connection', back)
+    await ece.network(false)
+    await ece.sees('Reconnecting', 20000)
+    await ece.network(true)
+    await timed('a person is back after a longer break', back)
+
+    const minutes = Number(process.env.MINUTES ?? 0)
+    if (minutes) {
+      const memory = await ada.memory()
+      await wait(minutes * 60_000)
+      const grown = (await ada.memory()) - memory
+      check(grown < 50, `after ${minutes} minutes the host uses ${Math.round(grown)} MB more`)
+      await timed('everyone still hears everyone', () => Promise.all(all.map((p) => p.hears(all.filter((o) => o !== p), 3000))))
+    }
+
+    await ada.main.run(`process.mainModule.require('electron').dialog.showMessageBox = async () => ({ response: 1 })`)
+    await ada.quit()
+    await timed('everyone sees that the host ended the call', () => everyone(all.slice(1), 'Ada stopped hosting, so the call ended.', 2000))
+    await can.click('Host on this PC')
+    await Promise.all([deniz, ...rest].map((p) => p.until(`[...document.querySelectorAll('button')].some((b) => b.textContent === 'Start call' && !b.disabled)`, 15000, 'Start call')))
+    await deniz.click('Start call')
+    await can.click('Join call')
+    await rest[0].click('Join call')
+    await timed('a call works with the new host', () => Promise.all([can.hears([deniz, rest[0]], 5000), deniz.hears([can, rest[0]], 5000), rest[0].hears([can, deniz], 5000)]))
+  },
+
+  /** Ada hosts with 0.4.1, then Can hosts with this version. */
+  async old() {
+    if (!process.env.OLD) return console.log('skipped, because OLD is not set')
+    const [ada, can, deniz] = await people(3, [process.env.OLD])
+    check(await ada.main.run(`process.mainModule.require('electron').app.getVersion()`) === '0.4.1', 'Ada has 0.4.1')
+    const code = await ada.startGroup('Mixed')
+    await can.join(code)
+    await deniz.join(code)
+    await timed('guests see why they cannot call', () => everyone([can, deniz], 'Calls work after the host updates Tincan.', 6000))
+    check(!(await can.run(inText('Start call'))), 'there is no button that cannot work')
+    await ada.say('hello from the old one')
+    await everyone([can, deniz], 'hello from the old one')
+    await can.say('hello from the new one')
+    await timed('chat works with the old host', () => everyone([ada, deniz], 'hello from the new one'))
+
+    await ada.menu('Group settings')
+    await ada.click('Stop hosting')
+    await can.click('Host on this PC')
+    await deniz.sees('Start call', 15000)
+    await can.click('Start call')
+    await deniz.click('Join call')
+    await timed('the new ones call each other', () => Promise.all([can.hears([deniz], 5000), deniz.hears([can], 5000)]))
+    await ada.run(`document.querySelector('dialog[open]')?.close()`)
+    await can.say('and the old one still chats')
+    await timed('chat works with the old guest', () => everyone([ada, deniz], 'and the old one still chats', 15000))
   }
 }
 

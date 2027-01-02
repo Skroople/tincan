@@ -22,4 +22,5 @@ for (let i = 0; i < 60 && !text.includes('What should they call you?'); i++) {
 }
 app.kill()
 console.log(text ? `First screen:\n${text}` : 'The app did not show its first screen.')
-process.exit(text.includes('What should they call you?') ? 0 : 1)
+// With process.exit, Node 24 crashes on Windows while the closed connections are being cleaned up.
+process.exitCode = text.includes('What should they call you?') ? 0 : 1

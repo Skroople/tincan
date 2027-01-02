@@ -1,6 +1,6 @@
 # Tincan
 
-Chat, voice, video and screen sharing for two people, and group chat for up to six. No accounts and no servers to browse.
+Chat, voice, video and screen sharing for two people, and group chat with voice calls for up to six. No accounts and no servers to browse.
 
 ![A conversation in Tincan](docs/screenshot.png)
 
@@ -11,7 +11,7 @@ Chat, voice, video and screen sharing for two people, and group chat for up to s
 - Messages with editing and emoji reactions, saved and end-to-end encrypted
 - Your own name colour, which the other person sees too
 - Pictures and files. Up to 50 MB is saved on the server; larger files go straight to the other computer
-- Groups of up to six, hosted by the computer of one of you (beta: chat and files, no calls yet)
+- Groups of up to six, hosted by the computer of one of you (beta: chat, files and voice calls, no cameras or screen sharing yet)
 - Runs on free plans
 
 ## Install
@@ -33,6 +33,7 @@ Windows and Linux update by themselves. On macOS the app tells you when a new ve
 Choose **Start a group**, type a name, and send your friends the code. There is nothing to set up.
 
 - **One computer hosts.** Members can connect while Tincan is open on it, also in the tray. If the host leaves, anyone else in the group can press **Host on this PC**. Everyone keeps a full copy of the messages.
+- **Voice calls** go through the host's computer. Start one or join one at any time. The call goes on when the host leaves it, and ends when the host's Tincan quits. Everyone in the call and the host need Tincan 0.5.0 or newer.
 - **Members can see each other's IP address**, because the computers connect directly. Invite only people you know.
 - **Some networks cannot connect**, mostly mobile networks and some companies and schools. Then let someone on another network host.
 - **The person who started the group** has the invite code and can remove people. Removing someone changes the code.
@@ -78,6 +79,7 @@ In a two-person conversation:
 In a group:
 
 - Messages and files travel between the members' computers, encrypted. The meeting point sees IP addresses, times and a random group number, but no names, messages or files.
+- Voices are encrypted on the way to the host's computer and again from there to each listener. The host's computer passes them on and could listen in, so the host should be someone you trust.
 - Every message is signed, so the host cannot change or invent what someone else wrote.
 - On your disk, texts, names, files and keys are encrypted. Times, sizes and random numbers are not.
 

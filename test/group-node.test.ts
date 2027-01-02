@@ -224,6 +224,23 @@ test('a host that vanishes is replaced by nobody, and connects again when it is 
   await have([ada, deniz], 'written alone')
 })
 
+test('a guest who knocks at a host that is just leaving does not wait for an answer', async () => {
+  const net = new FakeNetwork()
+  const [ada, can] = await group(net, ['Ada', 'Can'])
+  can.patience = 60_000
+  can.open()
+  await phase(can, 'joined')
+  // The direct connection is gone first. The meeting point still lists the host, who answers nobody any more.
+  const host = net.sockets.find((s) => s.open && s.host)!
+  host.events.message = () => {}
+  for (const end of [...ada.pc.ends]) end.other.lost()
+  await until(() => net.sockets.some((s) => s.open && !s.host), 'Can is at the meeting point')
+  await wait(20)
+  expect(can.state.phase).toBe('looking')
+  ada.pc.cut()
+  await phase(can, 'nobody')
+})
+
 test('a clock 5 hours ahead or behind, on a guest or the host, still gives the right order', async () => {
   const H = 3_600_000
   for (const clocks of [[0, 5 * H, -5 * H], [5 * H, 0, -5 * H]]) {
