@@ -1,6 +1,6 @@
 # Tincan
 
-Chat, voice, video and screen sharing for two people, and group chat with voice calls for up to six. No accounts and no servers to browse.
+Chat, voice, video and screen sharing for two people, and groups of up to six. No accounts and no servers to browse.
 
 ![A conversation in Tincan](docs/screenshot.png)
 
@@ -11,7 +11,7 @@ Chat, voice, video and screen sharing for two people, and group chat with voice 
 - Messages with editing and emoji reactions, saved and end-to-end encrypted
 - Your own name colour, which the other person sees too
 - Pictures and files. Up to 50 MB is saved on the server; larger files go straight to the other computer
-- Groups of up to six, hosted by the computer of one of you (beta: chat, files and voice calls, no cameras or screen sharing yet)
+- Groups of up to six, hosted by the computer of one of you (beta), with chat, files, voice calls, cameras and screen sharing
 - Runs on free plans
 
 ## Install
@@ -34,6 +34,7 @@ Choose **Start a group**, type a name, and send your friends the code. There is 
 
 - **One computer hosts.** Members can connect while Tincan is open on it, also in the tray. If the host leaves, anyone else in the group can press **Host on this PC**. Everyone keeps a full copy of the messages.
 - **Voice calls** go through the host's computer. Start one or join one at any time. The call goes on when the host leaves it, and ends when the host's Tincan quits. Everyone in the call and the host need Tincan 0.5.0 or newer.
+- **Cameras and one shared screen** go through the host's computer too, so they need its upload: a 1080p60 screen for five viewers uses up to 60 Mbps. The host can set a limit in the group's settings. Who has a slow connection gets a smaller picture. Everyone who wants to see and the host need Tincan 0.6.0 or newer.
 - **Members can see each other's IP address**, because the computers connect directly. Invite only people you know.
 - **Some networks cannot connect**, mostly mobile networks and some companies and schools. Then let someone on another network host.
 - **The person who started the group** has the invite code and can remove people. Removing someone changes the code.

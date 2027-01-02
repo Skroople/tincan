@@ -690,6 +690,13 @@ const parts = {
       await ada.click('Stop sharing')
       await can.until(`!document.querySelector('.stage')`, 4000, 'the end of the screen')
     }
+    await ada.menu('Group settings')
+    await ada.run(`[...document.querySelectorAll('dialog label')].find((l) => l.textContent.trim() === '10').querySelector('input').click()`)
+    await ada.run(`document.querySelector('dialog[open]').close()`)
+    await ada.share(1080, 60)
+    await timed('a limit of 10 Mbps brings the small size', () => can.until(`arrives(1000).then((s) => s?.height === 720)`, 10000, '720p'))
+    await ada.menu('Group settings')
+    await timed('and the host reads why', () => ada.sees('Your limit is lowering the picture quality.', 3000))
   },
 
   /** Can has a two-person chat with Deniz and a group with Ada, and is only ever in one call. */

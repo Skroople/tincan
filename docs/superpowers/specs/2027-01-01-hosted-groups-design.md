@@ -221,7 +221,7 @@ Groups stay marked as a beta until stage 4 is done.
 2. First-time joining needs the creator to be hosting.
 3. New members can read the earlier messages.
 4. A host leaving ends the call.
-5. One shared screen at a time, up to 1080p60.
+5. One shared screen at a time. It was planned up to 1080p60; since stage 4 it goes up to 2160p60, and the picker shows how much of the host's upload that uses.
 6. No relay, so some networks will not be able to connect.
 
 ## Changes approved with stage 2
