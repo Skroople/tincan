@@ -154,6 +154,16 @@ func (o *out) show(from *source, want string, full bool) {
 	}
 }
 
+// askKeyFrame asks for a complete picture of what the viewer gets.
+func (o *out) askKeyFrame() {
+	o.mu.Lock()
+	from, name := o.from, o.now
+	o.mu.Unlock()
+	if from != nil && name != off {
+		from.askKeyFrame(name)
+	}
+}
+
 // level says which size the viewer was given last, when the small one has the name `low`.
 func (o *out) level(low string) level {
 	o.mu.Lock()

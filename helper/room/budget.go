@@ -17,6 +17,8 @@ const (
 	settleTime = 3 * time.Second
 	// More than this lost, or this much slower than at best, means that the connection gets more than it carries.
 	lostTooMuch = 0.05
+	heavyLoss   = 4 * lostTooMuch
+	repairAfter = 500 * time.Millisecond
 	slowerBy    = 100 * time.Millisecond
 	bestFor     = 60 * time.Second
 	// A report can still be about what was sent this long ago.
@@ -33,7 +35,8 @@ type link struct {
 	settled  time.Time
 	nextStep time.Time
 	lastStep time.Time
-	worked   float64 // what the viewer got before the last step up, 0 when that is no longer known to work
+	broken   time.Time // the latest heavy loss that is not repaired
+	worked   float64   // what the viewer got before the last step up, 0 when that is no longer known to work
 	wait     time.Duration
 	most     float64 // the most that the viewer got lately
 	mostAt   time.Time
@@ -53,6 +56,18 @@ func (l *link) report(now time.Time, lost float64, delay time.Duration) {
 	if lost > lostTooMuch || delay > l.best+slowerBy {
 		l.behind, l.lost = true, lost
 	}
+	if lost > heavyLoss {
+		l.broken = now
+	}
+}
+
+// repair says once after heavy loss that the viewer needs a complete picture. Without it, a viewer waits 3 s before asking.
+func (l *link) repair(now time.Time) bool {
+	over := !l.broken.IsZero() && now.Sub(l.broken) > repairAfter
+	if over {
+		l.broken = time.Time{}
+	}
+	return over
 }
 
 // allowed returns the bits per second to stay under. `sending` is what the viewer got until now.

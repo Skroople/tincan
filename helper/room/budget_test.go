@@ -290,3 +290,23 @@ func TestLossOfTheLargeSizeIsNotBlamedOnTheSmallOne(t *testing.T) {
 		t.Fatalf("the guess went to %d", allow)
 	}
 }
+
+func TestHeavyLossIsRepairedWhenItIsOver(t *testing.T) {
+	start := time.Now()
+	after := func(ms int) time.Time { return start.Add(time.Duration(ms) * time.Millisecond) }
+	l := newLink(start)
+	l.report(start, 0.1, 0)
+	if l.repair(after(900)) {
+		t.Error("a little loss is repaired by sending again")
+	}
+	l.report(after(1000), 0.5, 0)
+	l.report(after(1300), 0.5, 0)
+	for _, c := range []struct {
+		ms   int
+		want bool
+	}{{1600, false}, {1850, true}, {2100, false}} {
+		if got := l.repair(after(c.ms)); got != c.want {
+			t.Errorf("after %d ms: %v", c.ms, got)
+		}
+	}
+}

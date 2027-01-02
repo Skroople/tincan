@@ -327,6 +327,11 @@ func (r *Room) plan(passed time.Duration) {
 		m.link.short, m.sending = result.short[id], result.bits[id]
 		if !m.local {
 			m.resend.set(m.sending)
+			if m.link.repair(now) {
+				for _, o := range m.in {
+					o.askKeyFrame()
+				}
+			}
 		}
 	}
 	getting := map[*source][]*out{}
@@ -375,13 +380,7 @@ func (r *Room) listen(m *member, line int, sender *webrtc.RTPSender) {
 			case *rtcp.ReceiverReport:
 				r.hear(m, packet.Reports)
 			case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
-				o := m.in[line]
-				o.mu.Lock()
-				from, name := o.from, o.now
-				o.mu.Unlock()
-				if from != nil && name != off {
-					from.askKeyFrame(name)
-				}
+				m.in[line].askKeyFrame()
 			}
 		}
 	}
@@ -423,7 +422,7 @@ func (r *Room) hear(m *member, reports []rtcp.ReceptionReport) {
 		share = float64(h.lost) / float64(h.expected)
 	}
 	// Every moment that a full connection gets too much makes it worse, because lost packets are sent again.
-	if now.Sub(h.since) < time.Second && share < 4*lostTooMuch {
+	if now.Sub(h.since) < time.Second && share < heavyLoss {
 		return
 	}
 	m.link.report(now, share, h.delay)
