@@ -130,6 +130,20 @@ test('changed content is refused and deleted', async () => {
   expect(await ada.here(saved)).toBe(false)
 })
 
+test('a picture that is deleted while it loads stops loading and leaves nothing behind', async () => {
+  const { net, all: [ada, can, deniz] } = await setup(undefined, 4000)
+  const { item, file } = await can.send(png(6 * MB))
+  await until(() => ada.state.get(file.id)?.state === 'loading' && ada.state.get(file.id)!.done > 0 && deniz.state.get(file.id)?.state === 'loading', 'both are loading')
+  await can.p.node.write({ id: item.id, kind: 'msg', body: JSON.stringify({ text: '', deleted: true }) })
+  await until(() => [ada, deniz].every((f) => f.state.get(file.id)?.state === 'failed'), 'both stopped')
+  net.rate = Infinity
+  await wait(300)
+  for (const f of [ada, can, deniz]) expect(await f.here(file)).toBe(false)
+  // The next one is not held up by it.
+  const next = await can.send(png(MB))
+  await until(async () => await ada.here(next.file) && deniz.here(next.file), 'the next picture')
+}, 10_000)
+
 test('a file over 2 GB is refused before reading it', async () => {
   const { all: [ada] } = await setup(['Ada', 'Can'])
   const huge = { name: 'x', type: '', size: MAX_GROUP_FILE_BYTES + 1, slice() { throw new Error('read') } } as unknown as File

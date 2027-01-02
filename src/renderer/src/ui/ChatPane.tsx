@@ -57,25 +57,25 @@ export function ChatPane({ chat, state, menu, update, closed, children }: {
     <section className="chat" aria-label={`Conversation with ${chat.name}`}>
       {searching && <Search chat={chat} onClose={() => setSearching(false)} onShow={(id) => { setSearching(false); setTarget({ id }) }} />}
       <div className="chat-body" inert={searching}>
-      <div className="chat-bar">
-        {menu}
-        <button className="control" aria-label="Search" title="Search (Ctrl+F)" onClick={() => setSearching(true)}><SearchIcon /></button>
-      </div>
-      {state.notice && <Banner text={state.notice}><button className="quiet" onClick={() => chat.notice(null)}>Dismiss</button></Banner>}
-      {update.state === 'ready' && (
-        <Banner text={`Version ${update.version} is ready.`}><button onClick={() => window.tincan.installUpdate()}>Restart to update</button></Banner>
-      )}
-      {update.state === 'download' && (
-        <Banner text={`Version ${update.version} is out.`}><a href={update.url} target="_blank" rel="noreferrer">Open the download page</a></Banner>
-      )}
-      <Messages key={chat.id} chat={chat} state={state} target={target} onShow={(id) => setTarget({ id })} onReply={closed ? undefined : setReply} />
-      <Uploads chat={chat} uploads={state.uploads} />
-      {children}
-      <p className="typing note" role="status">
-        {writer.length > 2 ? 'Several people are typing' : writer.length ? `${writer.join(' and ')} ${writer.length > 1 ? 'are' : 'is'} typing` : ''}
-      </p>
-      {!closed && <Composer key={`write-${chat.id}`} chat={chat} to={chat.name} reply={reply} onReplied={() => setReply(null)} />}
-      {dropping && <div className="drop">Drop to send to {chat.name}</div>}
+        <div className="chat-bar">
+          {menu}
+          <button className="control" aria-label="Search" title="Search (Ctrl+F)" onClick={() => setSearching(true)}><SearchIcon /></button>
+        </div>
+        {state.notice && <Banner text={state.notice}><button className="quiet" onClick={() => chat.notice(null)}>Dismiss</button></Banner>}
+        {update.state === 'ready' && (
+          <Banner text={`Version ${update.version} is ready.`}><button onClick={() => window.tincan.installUpdate()}>Restart to update</button></Banner>
+        )}
+        {update.state === 'download' && (
+          <Banner text={`Version ${update.version} is out.`}><a href={update.url} target="_blank" rel="noreferrer">Open the download page</a></Banner>
+        )}
+        <Messages key={chat.id} chat={chat} state={state} target={target} onShow={(id) => setTarget({ id })} onReply={closed ? undefined : setReply} />
+        <Uploads chat={chat} uploads={state.uploads} />
+        {children}
+        <p className="typing note" role="status">
+          {writer.length > 2 ? 'Several people are typing' : writer.length ? `${writer.join(' and ')} ${writer.length > 1 ? 'are' : 'is'} typing` : ''}
+        </p>
+        {!closed && <Composer key={`write-${chat.id}`} chat={chat} to={chat.name} reply={reply} onReplied={() => setReply(null)} />}
+        {dropping && <div className="drop">Drop to send to {chat.name}</div>}
       </div>
     </section>
   )
