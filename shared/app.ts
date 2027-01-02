@@ -36,7 +36,8 @@ export interface Settings {
   notifications: boolean
   screen: ScreenChoice
 }
-export interface ScreenChoice { height: 1080 | 2160; fps: 30 | 60; sound: boolean }
+export const SCREEN_HEIGHTS = [480, 720, 1080, 1440, 2160] as const
+export interface ScreenChoice { height: (typeof SCREEN_HEIGHTS)[number]; fps: 30 | 60; sound: boolean }
 
 export const DEFAULT_SETTINGS: Settings = {
   name: '', hue: null, micId: 'default', speakerId: 'default', cameraId: '', inputVolume: 1, outputVolume: 1, sharedVolume: 1, effectsVolume: 0.5,

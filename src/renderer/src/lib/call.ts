@@ -33,9 +33,12 @@ const SILENT_PEER: PeerState = { muted: false, deafened: false, camera: false, s
 export const ringWins = (me: MemberId, phase: Phase): 'answer' | 'ignore' | 'ring' =>
   phase === 'calling' ? (me === 'b' ? 'answer' : 'ignore') : phase === 'idle' ? 'ring' : 'ignore'
 
+/** Mbps at 30 and at 60 fps. */
+const SCREEN_MBPS = { 480: [1.5, 2.5], 720: [4, 6], 1080: [8, 12], 1440: [14, 20], 2160: [25, 40] } as const
+
 export function screenLimits(choice: ScreenChoice, relayed: boolean) {
-  const height = relayed ? 1080 : choice.height
-  const bitrate = height === 2160 ? (choice.fps === 60 ? 40 : 25) : (choice.fps === 60 ? 12 : 8)
+  const height = relayed && choice.height > 1080 ? 1080 : choice.height
+  const bitrate = SCREEN_MBPS[height][choice.fps === 60 ? 1 : 0]
   return { scale: choice.height / height, maxBitrate: bitrate * MBPS, maxFramerate: choice.fps }
 }
 

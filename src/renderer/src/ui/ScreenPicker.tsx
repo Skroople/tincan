@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { ScreenChoice, ScreenSource } from '../../../../shared/app'
+import { SCREEN_HEIGHTS, type ScreenChoice, type ScreenSource } from '../../../../shared/app'
 import { Dialog } from './Dialog'
 
 export function ScreenPicker({ choice, hasSound, onShare, onClose }: {
@@ -28,7 +28,7 @@ export function ScreenPicker({ choice, hasSound, onShare, onClose }: {
           {sources?.length === 0 && <p>No screen was found. On a Mac, allow Tincan under Privacy & Security, Screen Recording.</p>}
         </fieldset>
         <div className="options">
-          <Choice label="Quality" value={want.height} options={[[1080, '1080p'], [2160, '2160p']]} onChange={(height) => setWant({ ...want, height })} />
+          <Choice label="Quality" value={want.height} options={SCREEN_HEIGHTS.map((h) => [h, `${h}p`])} onChange={(height) => setWant({ ...want, height })} />
           <Choice label="Frame rate" value={want.fps} options={[[30, '30 fps'], [60, '60 fps']]} onChange={(fps) => setWant({ ...want, fps })} />
           <label className="check">
             <input type="checkbox" checked={want.sound} disabled={!hasSound} onChange={(e) => setWant({ ...want, sound: e.target.checked })} />

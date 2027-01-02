@@ -47,7 +47,7 @@ async function smootherVideo(screen: MediaStream, sourceId: string, { height }: 
   if ((await window.tincan.platform()).os !== 'windows') return
   const mandatory = {
     chromeMediaSource: 'desktop', chromeMediaSourceId: sourceId, maxFrameRate: 120, minFrameRate: 120,
-    maxWidth: (height * 16) / 9, maxHeight: height
+    maxWidth: Math.ceil((height * 16) / 9), maxHeight: height
   }
   const faster = await navigator.mediaDevices.getUserMedia({ video: { mandatory } as MediaTrackConstraints }).catch(() => null)
   if (!faster) return
@@ -468,7 +468,7 @@ export class Session implements ChatSource {
     try {
       const screen = await navigator.mediaDevices.getDisplayMedia({
         video: {
-          width: { max: (choice.height * 16) / 9 }, height: { max: choice.height }, frameRate: { ideal: choice.fps, max: choice.fps }
+          width: { max: Math.ceil((choice.height * 16) / 9) }, height: { max: choice.height }, frameRate: { ideal: choice.fps, max: choice.fps }
         },
         // Leaves out the call itself, so they do not hear their own voice come back.
         audio: choice.sound && {
