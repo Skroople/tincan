@@ -6,16 +6,17 @@ import { FakeNetwork } from './fake-network'
 import { PATIENCE, SERVER, person, until, wait, type Person } from './group-people'
 import { createGroup, joinGroup } from '../src/renderer/src/lib/group/node'
 
-vi.mock('../src/renderer/src/lib/effects', () => ({ playEffect: () => {} }))
+const { sounds } = vi.hoisted(() => ({ sounds: [] as string[] }))
+vi.mock('../src/renderer/src/lib/effects', () => ({ playEffect: (name: string) => { sounds.push(name) }, setEffects: () => {} }))
 const notes: string[] = []
 const saved = new Map<string, string>()
 beforeEach(() => {
-  notes.length = 0
+  notes.length = sounds.length = 0
   saved.clear()
   vi.stubGlobal('localStorage', { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => saved.set(k, v), removeItem: (k: string) => saved.delete(k) })
   vi.stubGlobal('document', { hasFocus: () => false })
   vi.stubGlobal('Notification', class { constructor(title: string, o: { body: string }) { notes.push(`${title}: ${o.body}`) } })
-  vi.stubGlobal('window', Object.assign(new EventTarget(), { tincan: { askAttention: async () => {} } }))
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { tincan: { askAttention: async () => {}, inCall: async () => {} } }))
 })
 const open: GroupSession[] = []
 afterEach(() => { for (const s of open.splice(0)) s.close() })
@@ -159,4 +160,21 @@ test('leaving forgets the group', async () => {
   await can.s.leave()
   await wait(100)
   expect(await can.p.store.list()).toEqual([])
+})
+
+test('a call that someone starts rings once and shows who started it', async () => {
+  const { ada, can } = await two()
+  await until(() => can.s.state.call.possible, 'calls')
+  notes.length = sounds.length = 0
+  await ada.s.call.join()
+  await until(() => can.s.state.call.people.length === 1, 'the call')
+  expect(notes).toEqual(['Friends: Ada started a call'])
+  // Ada hears that she is in, Can hears the ring.
+  expect(sounds).toEqual(['join', 'ring'])
+  ada.s.act({ a: 'toggle-mute' })
+  await until(() => can.s.state.call.people[0].muted, 'muted')
+  ada.s.call.leave()
+  await until(() => can.s.state.call.people.length === 0, 'over')
+  expect(sounds).toEqual(['join', 'ring', 'mute', 'leave'])
+  expect(notes).toHaveLength(1)
 })

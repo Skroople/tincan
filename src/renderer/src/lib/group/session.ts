@@ -5,12 +5,13 @@ import {
   type AnyFile, type Chat, type ChatSource, type Message, type MessageBody, type OpenItem, type Upload
 } from '../chat'
 import { randomId } from '../crypto'
-import { playEffect } from '../effects'
+import { playEffect, setEffects } from '../effects'
 import { notify } from '../notify'
 import { Mic } from '../mic'
+import { takeCall } from '../one-call'
 import { Voices } from '../voices'
-import { initialVoice, isMuted, micOpen } from '../voice-state'
-import { GroupCall, type GroupCallState } from './call'
+import { initialVoice, isMuted, micOpen, type VoiceAction } from '../voice-state'
+import { GroupCall, type CallEnd, type GroupCallState } from './call'
 import { GroupFiles, groupFile, type FileProgress } from './files'
 import { webRtc } from './link'
 import { openMeeting } from './meeting'
@@ -45,6 +46,10 @@ export class GroupSession implements ChatSource {
   private voices = new Voices()
   private mic: Mic | null = null
   private myLevel = -100
+  /** Set while this person is in the call. */
+  private callOver: (() => void) | null = null
+  private callHost = ''
+  private wasIn = false
   private last: LastSeen
   private arrived: GroupItem[] = []
   private telling: ReturnType<typeof setTimeout> | undefined
@@ -67,9 +72,14 @@ export class GroupSession implements ChatSource {
     this.call = new GroupCall(this.node, {
       rtc: voiceRtc, mic: () => this.openMic(), hear: (id, track, aloud) => this.voices.set(id, track, aloud)
     }, {
-      state: (call) => { this.set({ call }); this.applyVoice() },
-      started: () => {}, joined: () => {}, left: () => {}, ended: () => {}
+      state: (call) => this.callChanged(call),
+      started: (by) => {
+        playEffect('ring')
+        if (this.settings.notifications) notify(this.id, this.name, `${this.nameOf(by)} started a call`)
+      },
+      joined: () => playEffect('join'), left: () => playEffect('leave'), ended: (why) => this.callEnded(why)
     })
+    setEffects(settings.effectsVolume, settings.speakerId)
     if (settings.micMode === 'push-to-talk') this.call.act({ a: 'push-to-talk', on: true })
   }
 
@@ -127,7 +137,39 @@ export class GroupSession implements ChatSource {
   // ---- the call's sound ----
 
   /** How loud someone is right now, in dB. */
-  level(id: string) { return id === this.state.me ? this.myLevel : this.voices.level(id) }
+  level = (id: string) => (id === this.state.me ? this.myLevel : this.voices.level(id))
+
+  act(action: VoiceAction) {
+    const before = this.state.call.voice
+    this.call.act(action)
+    const now = this.state.call.voice
+    if (now.deafened !== before.deafened) playEffect(now.deafened ? 'deafen' : 'undeafen')
+    else if (now.muted !== before.muted) playEffect(now.muted ? 'mute' : 'unmute')
+  }
+
+  private callChanged(call: GroupCallState) {
+    const before = this.state.call.phase
+    this.set({ call })
+    if (!this.callOver && call.phase !== 'idle') {
+      this.callHost = this.state.host ?? ''
+      this.wasIn = false
+      this.notice(null)
+      this.callOver = takeCall(() => this.call.leave())
+    }
+    if (call.phase !== before && call.phase === 'in') {
+      this.wasIn = true
+      playEffect('join')
+    }
+    if (call.phase !== before && call.phase === 'reconnecting') playEffect('lost')
+    this.applyVoice()
+  }
+  private callEnded(why: CallEnd) {
+    this.callOver?.()
+    this.callOver = null
+    playEffect('leave')
+    if (why === 'host-gone') this.notice(`${this.nameOf(this.callHost)} stopped hosting, so the call ended.`)
+    if (why === 'failed') this.notice(this.wasIn ? 'The call was lost. Join again when your connection is back.' : 'The call could not connect. Try again.')
+  }
 
   private async openMic() {
     try {
@@ -152,6 +194,7 @@ export class GroupSession implements ChatSource {
   applySettings(settings: Settings) {
     const pushToTalk = settings.micMode === 'push-to-talk'
     this.settings = settings
+    setEffects(settings.effectsVolume, settings.speakerId)
     if (pushToTalk !== this.state.call.voice.pushToTalk) this.call.act({ a: 'push-to-talk', on: pushToTalk })
     this.applyVoice()
     this.mic?.update(settings).catch(() => this.notice('That microphone could not be opened.'))

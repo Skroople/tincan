@@ -9,6 +9,7 @@ import { Connection, type Put } from './connection'
 import { decryptJson, deriveKeys, encryptJson, itemContext, randomId } from './crypto'
 import { playEffect, setEffects, stopLoop } from './effects'
 import { DirectTransfer, FileStore, fitsOnServer, type FileSignal, type Transfer } from './files'
+import { takeCall } from './one-call'
 import { Mic, type MicLevel } from './mic'
 import { notify } from './notify'
 import { initialVoice, isMuted, micOpen, voice, type VoiceAction, type VoiceState } from './voice-state'
@@ -326,7 +327,9 @@ export class Session implements ChatSource {
     const before = this.state.phase
     const wasTalking = before === 'active' || before === 'reconnecting'
     this.set({ phase, ...(reason && END_NOTICES[reason] ? { notice: END_NOTICES[reason] } : {}) })
-    void window.tincan.inCall(phase !== 'idle')
+    const taken = phase !== 'idle' && phase !== 'ringing'
+    if (taken && !this.callOver) this.callOver = takeCall(() => this.call.hangUp())
+    if (!taken) { this.callOver?.(); this.callOver = null }
 
     if (phase === 'ringing') {
       playEffect('ring', true)
@@ -409,6 +412,7 @@ export class Session implements ChatSource {
   }
 
   get remote() { return this.call.remote }
+  private callOver: (() => void) | null = null
 
   // ---- mute, deafen, push-to-talk ----
 

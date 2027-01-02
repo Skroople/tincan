@@ -7,6 +7,27 @@ const strength = (db: number) => Math.max(0, Math.min(1, (db + 55) / 45))
 /** The colours of both people, for everything inside. */
 export const colours = (you: number | null, them: number) => ({ '--you-hue': you ?? 150, '--them-hue': them }) as CSSProperties
 
+/** Writes each level into its CSS variable on every frame, until the returned function runs. */
+function follow(box: HTMLElement, goals: Record<string, (time: number) => number>) {
+  const still = matchMedia('(prefers-reduced-motion: reduce)')
+  const now: Record<string, number> = {}
+  let frame = 0
+  const paint = (time: number) => {
+    for (const [name, goal] of Object.entries(goals)) {
+      const before = now[name] ?? 0, next = goal(time)
+      // Rises fast and falls slowly, so speech looks like one movement instead of a flicker.
+      const level = (now[name] = before + (next - before) * (next > before ? 0.3 : 0.08))
+      box.style.setProperty(name, String(still.matches ? (level > 0.05 ? 1 : 0) : Math.round(level * 1000) / 1000))
+    }
+    frame = requestAnimationFrame(paint)
+  }
+  frame = requestAnimationFrame(paint)
+  return () => {
+    cancelAnimationFrame(frame)
+    for (const name of Object.keys(goals)) box.style.removeProperty(name)
+  }
+}
+
 /** Both people. A tile gets an outline in its person's colour while they talk, and theirs pulses while it rings. */
 export function People({ levels, ringing, many, children }: {
   levels?: { mine: number; theirs: number }; ringing?: boolean
@@ -16,36 +37,24 @@ export function People({ levels, ringing, many, children }: {
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!levels && !ringing) return
-    const { style } = box.current!
-    const still = matchMedia('(prefers-reduced-motion: reduce)')
-    let you = 0
-    let them = 0
-    let frame = 0
-    // Rises fast and falls slowly, so speech looks like one movement instead of a flicker.
-    const follow = (now: number, goal: number) => now + (goal - now) * (goal > now ? 0.3 : 0.08)
-    const shown = (level: number) => String(still.matches ? (level > 0.05 ? 1 : 0) : Math.round(level * 1000) / 1000)
-    const paint = (time: number) => {
-      you = follow(you, strength(levels?.mine ?? -100))
-      them = follow(them, ringing ? 0.3 + 0.25 * Math.sin(time / 320) : strength(levels?.theirs ?? -100))
-      style.setProperty('--you-level', shown(you))
-      style.setProperty('--them-level', shown(them))
-      frame = requestAnimationFrame(paint)
-    }
-    frame = requestAnimationFrame(paint)
-    return () => {
-      cancelAnimationFrame(frame)
-      style.removeProperty('--you-level')
-      style.removeProperty('--them-level')
-    }
+    return follow(box.current!, {
+      '--you-level': () => strength(levels?.mine ?? -100),
+      '--them-level': (time) => (ringing ? 0.3 + 0.25 * Math.sin(time / 320) : strength(levels?.theirs ?? -100))
+    })
   }, [levels, ringing])
   return <div className="people" data-many={many} ref={box}>{children}</div>
 }
 
-export function Person({ name, side, note, away, camera, muted, deafened, sharing }: {
+export function Person({ name, side, note, away, camera, muted, deafened, sharing, id, hue, level }: {
+  /** In a group: who it is, their colour, and how loud they are in dB while they are in the call. */
+  id?: string; hue?: number; level?: (id: string) => number
   name: string; side?: 'you' | 'them'; note?: string; away?: boolean; camera?: MediaStream | null; muted?: boolean; deafened?: boolean; sharing?: boolean
 }) {
+  const tile = useRef<HTMLDivElement>(null)
+  useEffect(() => (id && level ? follow(tile.current!, { '--level': () => strength(level(id)) }) : undefined), [id, level])
   return (
-    <div className={`tile person ${side ?? ''}`} data-away={away} data-camera={!!camera}>
+    <div ref={tile} className={`tile person ${side ?? ''}`} data-away={away} data-camera={!!camera}
+      style={id ? { '--own-hue': hue, viewTransitionName: `person-${id}` } as CSSProperties : undefined}>
       {camera && <Picture stream={camera} mirrored={side === 'you'} />}
       <div className="label">
         <strong title={name}>{name}</strong>

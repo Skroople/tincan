@@ -42,10 +42,11 @@ export function App() {
   }, [])
   useEffect(() => window.tincan.onUpdate(setUpdate), [])
   useEffect(() => window.tincan.onHotkey(({ name, down }) => {
-    if (!two || two.state.phase === 'idle') return
-    if (name === 'talk') two.act({ a: 'hold', down })
-    else if (down) two.act({ a: name === 'mute' ? 'toggle-mute' : 'toggle-deafen' })
-  }), [two])
+    // A group first: the two-person chat may only be ringing meanwhile.
+    const session = groups.find((g) => g.state.call.phase !== 'idle') ?? (two && two.state.phase !== 'idle' ? two : null)
+    if (name === 'talk') session?.act({ a: 'hold', down })
+    else if (down) session?.act({ a: name === 'mute' ? 'toggle-mute' : 'toggle-deafen' })
+  }), [two, groups])
 
   const show = (id: string) => {
     localStorage.setItem('open', id)
@@ -98,11 +99,12 @@ export function App() {
   return (
     <>
       {two && (adding || chat !== two) && <CallBar session={two} onShow={() => show('two')} />}
+      {groups.map((g) => (adding || chat !== g) && <GroupCallBar key={g.id} session={g} onShow={() => show(g.id)} />)}
       {!chat || adding ? (
         <Start first={adding ?? 'choose'} name={settings.name} hue={settings.hue} two={!!two} groups={groups} onProfile={change} onEnter={enter}
           onGroup={addGroup} onOpen={show} onLeaveGroup={leaveGroup} onAdding={setAdding} onBack={chat && (() => morph(() => setAdding(null)))} />
       ) : group ? (
-        <Group key={group.id} session={group} menu={menu} update={update} onSettings={() => setDialog('settings')} onLeave={() => leaveGroup(group)} />
+        <Group key={group.id} session={group} talkKey={settings.hotkeys.talk?.label} menu={menu} update={update} onSettings={() => setDialog('settings')} onLeave={() => leaveGroup(group)} />
       ) : (
         <Conversation session={two!} settings={settings} platform={platform} menu={menu} update={update}
           onSettings={change} onOpenSettings={() => setDialog('settings')} onLeave={leaveTwo} />
@@ -132,6 +134,18 @@ function CallBar({ session, onShow }: { session: Session; onShow(): void }) {
           <button onClick={() => session.declineCall()}>Decline</button>
         </>
       ) : <button onClick={onShow}>Show</button>}
+    </div>
+  )
+}
+
+/** The group call this person is in, while another chat is open. */
+function GroupCallBar({ session, onShow }: { session: GroupSession; onShow(): void }) {
+  const { call } = useSyncExternalStore(session.subscribe, () => session.state)
+  if (call.phase === 'idle') return null
+  return (
+    <div className="call-bar" role="status" aria-label="Call">
+      <span>In a call in {session.name}</span>
+      <button onClick={onShow}>Show</button>
     </div>
   )
 }

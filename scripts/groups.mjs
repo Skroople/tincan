@@ -1,5 +1,5 @@
 // Runs real copies of Tincan against a local server and checks that groups work between them.
-// Usage: npm run build, then node scripts/groups.mjs [chat] [file] [host] [voice]. Without names it runs all parts.
+// Usage: npm run build, then node scripts/groups.mjs [chat] [file] [host] [voice] [switch]. Without names it runs all parts.
 // Set TINCAN_APP to test a packaged program instead of the build in out/.
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
@@ -84,6 +84,12 @@ function toneFile(name) {
 const LISTEN = `(() => {
   const Real = RTCPeerConnection, all = new Set()
   window.RTCPeerConnection = class extends Real { constructor(...a) { super(...a); all.add(this) } }
+  // A hidden window draws no frames.
+  window.requestAnimationFrame = (run) => setTimeout(() => run(performance.now()), 16)
+  window.cancelAnimationFrame = clearTimeout
+  const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices), opened = []
+  navigator.mediaDevices.getUserMedia = async (c) => { const s = await real(c); opened.push(...s.getAudioTracks()); return s }
+  window.microphones = () => opened.filter((t) => t.readyState === 'live').length
   let context
   const ears = new Map()
   window.arriving = () => [...all].filter((pc) => pc.connectionState === 'connected').flatMap((pc) => pc.getReceivers()).filter((r) => r.track.kind === 'audio')
@@ -354,12 +360,71 @@ const parts = {
     for (const p of all.slice(1)) await p.join(code)
     for (const p of all) await p.until(`document.querySelectorAll('.person').length === 3`, 30000, 'three people')
     await ada.click('Start call')
-    await ada.until(`!!document.querySelector('button[aria-label="Leave"]')`, 5000, 'the call')
+    await ada.until(`!!document.querySelector('button.leave')`, 5000, 'the call')
     for (const p of [can, deniz]) await timed(`${p.name} joins and hears the others`, async () => {
       await p.click('Join call')
       await p.hears(p === can ? [ada] : [ada, can], 3000)
     })
     for (const p of all) await timed(`${p.name} hears exactly the others`, () => p.hears(all.filter((o) => o !== p)))
+
+    const tile = (p) => `[...document.querySelectorAll('.person')].find((t) => t.querySelector('strong').textContent === '${p.name}')`
+    const outline = (p) => `Number(${tile(p)}.style.getPropertyValue('--level')) > 0.2`
+    await timed('everyone sees an outline around each person who talks', () =>
+      Promise.all(all.flatMap((p) => all.map((o) => p.until(outline(o), 4000, `an outline around ${o.name}`)))))
+    await can.click('Mute')
+    await timed('a muted person is silent and shown as muted', () => Promise.all([
+      deniz.hears([ada]), deniz.until(`!!${tile(can)}.querySelector('[aria-label=Muted]')`, 2000, 'the sign'), deniz.until(`!(${outline(can)})`, 4000, 'no outline')
+    ]))
+    const press = (p, name, down) => p.main.run(`process.mainModule.require('electron').BrowserWindow.getAllWindows()[0].webContents.send('hotkey', { name: '${name}', down: ${down} })`)
+    await timed('the mute key works while another window is open', async () => { await press(can, 'mute', true); await deniz.hears([ada, can]) })
+    await timed('deafen works by key', async () => {
+      await press(can, 'deafen', true)
+      await ada.until(`!!${tile(can)}.querySelector('[aria-label=Deafened]')`, 2000, 'the sign')
+      await press(can, 'deafen', true)
+      await ada.hears([can, deniz])
+    })
+    await ada.click('Leave')
+    await timed('the host leaves and the others go on', () => Promise.all([can.hears([deniz]), deniz.hears([can]), ada.sees('Can and Deniz are in a call')]))
+    await ada.click('Join call')
+    await timed('the host is back in the call', () => Promise.all([ada.hears([can, deniz], 4000), can.hears([ada, deniz], 4000)]))
+  },
+
+  /** Can has a two-person chat with Deniz and a group with Ada, and is only ever in one call. */
+  async switch() {
+    const [ada, can, deniz] = await people(3)
+    await can.click('More options')
+    await can.click('Start a two-person conversation')
+    await can.fill('input[name=server]', `http://127.0.0.1:${SERVER}`)
+    await can.fill('input[name=key]', 'test')
+    await can.click('Start')
+    const two = await can.until(`document.querySelector('code')?.textContent`, 15000, 'the invite code')
+    await can.click('Open the conversation')
+    await deniz.click('I have a code')
+    await deniz.enterCode(two)
+    await can.sees('Online')
+    await can.join(await ada.startGroup('Friday crew'))
+    await ada.until(`document.querySelectorAll('.person').length === 2`, 15000, 'two people')
+    await ada.click('Start call')
+    await can.sees('Ada is in a call')
+
+    await can.click('Deniz')
+    await can.click('Call')
+    await deniz.click('Answer')
+    await timed('a two-person call works beside a group', () => Promise.all([can.hears([deniz], 8000), deniz.hears([can], 8000)]))
+    await can.click('Friday crew')
+    await can.sees('In a call with Deniz')
+    await can.click('Join call')
+    await timed('joining the group call ends the two-person call', () =>
+      Promise.all([can.hears([ada], 5000), ada.hears([can], 5000), deniz.hears([], 5000), deniz.until(`!document.querySelector('button.leave')`, 5000, 'the end of the call')]))
+    check(await can.run('microphones()') === 1 && await deniz.run('microphones()') === 0, 'only the microphones of people in a call are open')
+
+    await can.click('Deniz')
+    await timed('the group call shows while another chat is open', () => can.sees('In a call in Friday crew'))
+    await deniz.click('Call')
+    await can.click('Answer')
+    await timed('answering a call leaves the group call', () =>
+      Promise.all([can.hears([deniz], 8000), deniz.hears([can], 8000), ada.hears([], 8000), ada.until(`!${inText('In the call')} && ${inText('Not in the call')}`, 5000, 'that Can left')]))
+    check(await can.run('microphones()') === 1, 'one microphone is open')
   }
 }
 

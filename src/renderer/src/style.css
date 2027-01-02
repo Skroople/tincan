@@ -39,6 +39,7 @@ a:hover { text-decoration-color: currentColor; }
 .app { --you: oklch(0.8 0.14 var(--you-hue)); --them: oklch(0.8 0.14 var(--them-hue)); }
 .you { --own: var(--you); }
 .them { --own: var(--them); }
+.person:not(.you, .them) { --own: oklch(0.8 0.14 var(--own-hue)); --level: 0; }
 
 button, input, select, textarea { font: inherit; color: inherit; caret-color: var(--you); }
 button {
@@ -142,6 +143,7 @@ input.hue:active::-webkit-slider-thumb { scale: 1.15; }
 .person[data-away='true'] strong { color: var(--soft); }
 .hosting { flex-wrap: wrap; }
 .hosting p { flex: 1 1 130px; padding-left: 10px; }
+.hosting .note { padding-left: 4px; }
 .lobby { margin: auto; display: grid; gap: 18px; justify-items: start; max-width: 400px; padding: 32px; font-size: 18px; text-wrap: pretty; }
 .call-bar { flex: none; display: flex; align-items: center; gap: 8px; margin: 10px 10px 0; padding: 6px 6px 6px 18px; border-radius: 16px; background: var(--raised); }
 .call-bar > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }

@@ -1,8 +1,9 @@
-import { Headphones, HeadphoneOff, Mic, MicOff, MonitorUp, Phone, PhoneOff, Settings as Gear, Video, Volume2 } from 'lucide-react'
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { MonitorUp, Phone, PhoneOff, Settings as Gear, Video, Volume2 } from 'lucide-react'
+import { useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { PlatformInfo, Settings, UpdateState } from '../../../../shared/app'
 import type { Session, SessionState } from '../lib/session'
 import { ChatPane } from './ChatPane'
+import { Clock, Control, VoiceControls } from './Controls'
 import { morph } from './motion'
 import { People, Person, Picture, colours } from './Room'
 import { ScreenPicker } from './ScreenPicker'
@@ -86,16 +87,11 @@ export function Conversation(props: Props) {
 function Controls({ session, state, inCall, them, onScreen, onSettings }: {
   session: Session; state: SessionState; inCall: boolean; them: string; onScreen(): void; onSettings(): void
 }) {
-  const { voice } = state
-  const muted = voice.muted || voice.deafened
   return (
     <nav className="controls" aria-label="Call controls">
       {inCall ? (
         <>
-          <Control label={muted ? 'Unmute' : 'Mute'} off={muted} onClick={() => session.act({ a: 'toggle-mute' })}>{muted ? <MicOff /> : <Mic />}</Control>
-          <Control label={voice.deafened ? 'Undeafen' : 'Deafen'} off={voice.deafened} onClick={() => session.act({ a: 'toggle-deafen' })}>
-            {voice.deafened ? <HeadphoneOff /> : <Headphones />}
-          </Control>
+          <VoiceControls voice={state.voice} act={(action) => session.act(action)} />
           <Control label={state.camera ? 'Turn camera off' : 'Turn camera on'} on={!!state.camera} onClick={() => void session.toggleCamera()}>
             <Video />
           </Control>
@@ -103,7 +99,8 @@ function Controls({ session, state, inCall, them, onScreen, onSettings }: {
             <MonitorUp />
           </Control>
           <button className="leave" onClick={() => session.hangUp()}><PhoneOff size={18} />{state.phase === 'calling' ? 'Cancel' : 'Leave'}</button>
-          <CallNote state={state} />
+          {state.phase === 'active' && <Clock since={state.startedAt} title={state.stats
+            ? `${state.stats.relayed ? 'Relayed' : 'Direct'} connection${state.stats.ping === null ? '' : `, ${state.stats.ping} ms`}` : undefined} />}
         </>
       ) : (
         <button className="main call" disabled={!state.online || state.phase === 'ringing'} onClick={() => session.startCall()}
@@ -111,26 +108,5 @@ function Controls({ session, state, inCall, them, onScreen, onSettings }: {
       )}
       <Control label="Settings" onClick={onSettings}><Gear /></Control>
     </nav>
-  )
-}
-
-function Control({ label, on, off, onClick, children }: { label: string; on?: boolean; off?: boolean; onClick(): void; children: ReactNode }) {
-  return <button className="control" data-on={on} data-off={off} aria-label={label} title={label} onClick={onClick}>{children}</button>
-}
-
-function CallNote({ state }: { state: SessionState }) {
-  const [now, setNow] = useState(Date.now())
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [])
-  if (state.phase !== 'active') return null
-  const seconds = Math.max(0, Math.floor((now - (state.startedAt ?? now)) / 1000))
-  const time = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
-  const clock = (time[0] ? time : time.slice(1)).map((n, i) => (i ? String(n).padStart(2, '0') : n)).join(':')
-  return (
-    <span className="note" title={state.stats ? `${state.stats.relayed ? 'Relayed' : 'Direct'} connection${state.stats.ping === null ? '' : `, ${state.stats.ping} ms`}` : undefined}>
-      {clock}
-    </span>
   )
 }
