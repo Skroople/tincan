@@ -2,10 +2,13 @@ import type { ClientMessage, Item, MemberId, ServerMessage } from '../../../../s
 
 export type Put = Extract<ClientMessage, { t: 'put' }>
 
+type Page = Extract<ServerMessage, { t: 'items' }>
+
 export interface ConnectionEvents {
   status(connected: boolean): void
   hello(message: Extract<ServerMessage, { t: 'hello' }>, first: boolean): void
-  items(message: Extract<ServerMessage, { t: 'items' }>): void
+  /** What is new, and the newest page of the history once. */
+  items(message: Page): void
   refused(id: string, error: string): void
   presence(online: boolean): void
   signal(from: MemberId, body: string): void
@@ -23,6 +26,9 @@ export class Connection {
   private attempts = 0
   private timers: ReturnType<typeof setTimeout>[] = []
   private answered = true
+  private loaded = false
+  /** Who waits for a page of the history. The server answers in order. */
+  private asked: ((page: Page | null) => void)[] = []
   private closed = false
 
   constructor(
@@ -50,6 +56,7 @@ export class Connection {
     // A half-open socket that connects later would push out the new one.
     const old = this.ws
     this.ws = null
+    this.noPages()
     old?.close()
     this.open()
   }
@@ -59,7 +66,14 @@ export class Connection {
     this.send(item)
   }
   signal(body: string) { return this.send({ t: 'signal', body }) }
-  history(before: number) { this.send({ t: 'history', before }) }
+  /** The page before that time, from the end with 0. Null when the connection is lost. */
+  history(before: number) {
+    return new Promise<Page | null>((ok) => {
+      if (this.send({ t: 'history', before })) this.asked.push(ok)
+      else ok(null)
+    })
+  }
+  private noPages() { for (const ok of this.asked.splice(0)) ok(null) }
   relayUsage(bytes: number) { this.send({ t: 'relay-usage', bytes }) }
 
   private send(message: ClientMessage) {
@@ -78,8 +92,12 @@ export class Connection {
         this.attempts = 0
         this.events.status(true)
         this.events.hello(message, first)
-        if (first) this.history(0)
-        else this.send({ t: 'sync', since: this.seq! })
+        if (this.loaded) this.send({ t: 'sync', since: this.seq! })
+        else void this.history(0).then((page) => {
+          if (!page) return
+          this.loaded = true
+          this.events.items(page)
+        })
         this.seq ??= message.seq
         // The same ciphertext is sent again, so the server can tell a resend from an edit.
         for (const item of this.outbox.values()) this.send(item)
@@ -88,7 +106,7 @@ export class Connection {
       }
       case 'items':
         for (const item of message.items) this.confirmed(item)
-        return this.events.items(message)
+        return message.reason === 'history' ? this.asked.shift()?.(message) : this.events.items(message)
       case 'refused':
         this.outbox.delete(message.id)
         return this.events.refused(message.id, message.error)
@@ -119,6 +137,7 @@ export class Connection {
     const ws = this.ws
     this.ws = null
     ws?.close()
+    this.noPages()
     this.clearTimers()
     this.answered = true
     this.events.status(false)

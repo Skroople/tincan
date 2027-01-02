@@ -31,7 +31,8 @@ export class Person {
     this.node = new GroupNode(this.record, { store: this.store, meeting: this.pc.meeting, rtc: this.pc.rtc, now: this.pc.now, patience: this.patience }, {
       state: (s) => { if (this.phases.at(-1) !== s.phase) this.phases.push(s.phase); this.changed() },
       items: (items, sent) => { for (const i of items) this.shown.set(i.id, { ...i, sent }) },
-      record: (r) => { this.record = r }
+      record: (r) => { this.record = r },
+      typing: () => {}
     })
     this.node.start()
   }

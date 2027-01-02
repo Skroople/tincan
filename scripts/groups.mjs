@@ -1,5 +1,5 @@
 // Runs real copies of Tincan against a local server and checks that groups work between them.
-// Usage: npm run build, then node scripts/groups.mjs [chat] [file] [host] [voice] [video] [slow] [sizes] [switch] [quit] [six] [old] [voiced]. Without names it runs all parts.
+// Usage: npm run build, then node scripts/groups.mjs [chat] [file] [host] [voice] [basics] [video] [slow] [sizes] [switch] [quit] [six] [old] [voiced]. Without names it runs all parts.
 // MINUTES=10 makes the part `six` end with a call of that length.
 // OLD=<folder with a build of version 0.4.1> runs the part `old`, and OLD_VOICE=<folder with version 0.5.0> the part `voiced`.
 // SERVER=<port> lets several runs go on at the same time. They use the ports from there on, so leave 100 between them.
@@ -289,7 +289,8 @@ class Person {
   }
   async until(expression, ms = 15000, what = expression) {
     for (const end = Date.now() + ms; Date.now() < end; await wait(50)) {
-      const value = await this.run(expression).catch(() => null)
+      // A page that reloads meanwhile never answers.
+      const value = await Promise.race([this.run(expression).catch(() => null), wait(8000)])
       if (value) return value
     }
     const text = await this.run('document.body.innerText').catch(() => 'the app is gone')
@@ -320,6 +321,12 @@ class Person {
   /** Chooses `path` in the next save dialog. */
   async saveTo(path) {
     await this.main.run(`process.mainModule.require('electron').dialog.showSaveDialog = async () => ({ filePath: ${JSON.stringify(path)} })`)
+  }
+  /** Loads the window again, which is like starting Tincan again. */
+  async reload() {
+    await this.run('window.old = true')
+    await this.main.run(`void process.mainModule.require('electron').BrowserWindow.getAllWindows()[0].webContents.reload()`)
+    await this.until('!window.old && !!window.tincan')
   }
   /** Quits like the menu does. */
   async quit() {
@@ -413,9 +420,107 @@ const child = (parent, name) => Number(windows
   ? ask(`(Get-CimInstance Win32_Process -Filter "ParentProcessId=${parent} and Name like '${name}%'").ProcessId`)
   : execFileSync('sh', ['-c', `pgrep -P ${parent} ${name} || true`], { encoding: 'utf8' }).trim())
 const cpuSeconds = (pid) => Number(ask(`(Get-Process -Id ${pid}).TotalProcessorTime.TotalSeconds.ToString([cultureinfo]::InvariantCulture)`))
+const picture = join(temp, 'picture.png')
 const everyone = (all, text, ms) => Promise.all(all.map((p) => p.sees(text, ms)))
 
+/** Presses a key like a person does. */
+const press = async (p, key, keyCode, modifiers = 0) => {
+  for (const type of ['keyDown', 'keyUp']) await p.send('Input.dispatchKeyEvent', { type, key, windowsVirtualKeyCode: keyCode, modifiers, ...(key === 'Enter' ? { text: '\r' } : {}) })
+}
+const typeIn = async (p, text) => {
+  await p.run(`document.querySelector('.composer textarea').focus()`)
+  await p.send('Input.insertText', { text })
+}
+/** The message with this text, and a button in it. */
+const row = (text) => `[...document.querySelectorAll('.message')].find((m) => m.querySelector('.text')?.textContent.startsWith(${JSON.stringify(text)}))`
+const inRow = async (p, text, label) => {
+  const button = `[...${row(text)}?.querySelectorAll('button') ?? []].find((b) => b.ariaLabel === '${label}' || b.textContent === '${label}')`
+  await p.until(`!!${button}`, 5000, `${label} on "${text}"`)
+  await p.run(`${button}.click()`)
+}
+const onScreen = (text) => `(() => { const r = ${row(text)}?.getBoundingClientRect(); return !!r && r.top >= 0 && r.bottom <= innerHeight })()`
+/** Replying, deleting, mentions, typing and search between two people, the same in a group and without one. */
+async function basics(kind, a, b) {
+  const it = (text, step) => timed(`${kind}: ${text}`, step)
+  const first = 'The first message, about çiğ köfte'
+  await it('typing shows until the message arrives', async () => {
+    await typeIn(b, 'hel')
+    await a.sees(`${b.name} is typing`, 1500)
+    await b.say('hello')
+    await a.sees('hello')
+    await a.until(`!${inText('is typing')}`, 1000, 'the end of typing')
+  })
+  await it('search finds the first of 230 messages and goes there', async () => {
+    await a.say(first)
+    for (let i = 0; i < 229; i++) await a.say(`message ${i}`)
+    await b.sees('message 228')
+    await b.reload()
+    await b.sees('message 228')
+    await b.until(`!${row(first)}`, 2000, 'only the newest messages: ' + (await b.run(`document.querySelectorAll('.message').length`)))
+    await press(b, 'f', 70, 2)
+    await b.until(`document.activeElement?.type === 'search'`, 2000, 'the search field')
+    await b.send('Input.insertText', { text: 'KOFTE cig' })
+    await b.until(`document.querySelectorAll('.search li').length === 1`, 8000, 'one result')
+    await b.run(`document.querySelector('.search li button').click()`)
+    await b.until(onScreen(first), 8000, 'the message on the screen')
+  })
+  await it('a reply shows what it answers, and leads there', async () => {
+    await inRow(b, first, 'Reply')
+    await b.sees('Replying to')
+    await typeIn(b, 'with lemon')
+    await press(b, 'Enter', 13)
+    await a.until(`${row('with lemon')}?.querySelector('.quote')?.textContent === ${JSON.stringify(a.name + first)}`, 3000, 'the quote')
+    await a.run(`${row('with lemon')}.querySelector('.quote').click()`)
+    await a.until(onScreen(first), 3000, 'the message on the screen')
+  })
+  await it('a name is offered after @, and stands out for that person', async () => {
+    await typeIn(a, `hey @${b.name.slice(0, 2).toLowerCase()}`)
+    await a.until(`document.querySelector('.names [aria-selected=true]')?.textContent === '${b.name}'`, 2000, 'the name')
+    await press(a, 'Enter', 13)
+    await typeIn(a, 'look')
+    await press(a, 'Enter', 13)
+    await b.until(`${row(`hey @${b.name} look`)}?.dataset.called === 'true'`, 3000, 'the mention')
+    if (await a.run(`${row(`hey @${b.name} look`)}.dataset.called`) !== 'false') throw new Error('it stands out for the author too')
+  })
+  await it('a deleted message and a deleted picture disappear for good', async () => {
+    await a.attach(picture)
+    await b.until(`!!document.querySelector('.picture img')`, 8000, 'the picture')
+    const withPicture = `[...document.querySelectorAll('.message')].find((m) => m.querySelector('.picture'))`
+    await a.until(`!!${withPicture}`)
+    await a.run(`[...${withPicture}.querySelectorAll('button')].find((b) => b.ariaLabel === 'Delete').click()`)
+    await a.run(`[...${withPicture}.querySelectorAll('button')].find((b) => b.textContent === 'Delete').click()`)
+    await inRow(a, first, 'Delete')
+    await inRow(a, first, 'Delete')
+    await b.until(`!${withPicture} && !${row(first)} && ${row('with lemon')}.querySelector('.quote').textContent === 'Deleted message'`, 3000, 'the deletion')
+    await b.reload()
+    await b.sees('with lemon')
+    await b.until(`!${withPicture} && ${row('with lemon')}.querySelector('.quote').textContent === 'An earlier message'`, 3000, 'the same after a restart')
+    await b.run(`${row('with lemon')}.querySelector('.quote').click()`)
+    await b.until(`${row('with lemon')}.querySelector('.quote').textContent === 'Deleted message' && !${row(first)}`, 5000, 'the same after loading older messages')
+  })
+}
+
 const parts = {
+  async basics() {
+    const [ada, can, deniz, ece, filiz] = await people(5)
+    writeFileSync(picture, Buffer.from(PICTURE, 'base64'))
+    const code = await ada.startGroup('Basics')
+    for (const p of [can, deniz]) await p.join(code)
+    for (const p of [ada, can]) await p.until(`document.querySelectorAll('.person').length === 3 && !${inText('Offline')}`, 15000, 'three people')
+    await ece.click('More options')
+    await ece.click('Start a two-person conversation')
+    await ece.fill('input[name=server]', `http://127.0.0.1:${SERVER}`)
+    await ece.fill('input[name=key]', 'test')
+    await ece.click('Start')
+    const invite = await ece.until(`document.querySelector('.step code')?.textContent`)
+    await ece.click('Open the conversation')
+    await filiz.click('I have a code')
+    await filiz.enterCode(invite)
+    for (const [p, other] of [[ece, 'Filiz'], [filiz, 'Ece']]) await p.until(`document.querySelector('.composer textarea')?.placeholder.includes('${other}')`)
+    // Both must know that the other one is there.
+    await wait(500)
+    await Promise.all([basics('group', ada, can), basics('two people', ece, filiz)])
+  },
   async chat() {
     const all = await people(6)
     const [ada, can, deniz] = all
@@ -875,6 +980,20 @@ const parts = {
     await timed('the new ones see each other', () => Promise.all([shows([deniz], [ada], null, 5000), shows([ada], [ada], deniz, 5000)]))
     await timed('and everyone still hears everyone', hearAll)
     for (const p of [deniz, can, ada]) await p.click('Leave')
+    await timed('a reply, a mention and a deletion do not disturb the old guest', async () => {
+      await ada.say('a question')
+      await deniz.sees('a question')
+      await inRow(deniz, 'a question', 'Reply')
+      await typeIn(deniz, 'an answer')
+      await press(deniz, 'Enter', 13)
+      await can.sees('an answer')
+      await can.say('@Ada and thanks')
+      await ada.until(`${row('@Ada and thanks')}?.dataset.called === 'true'`, 3000, 'the mention')
+      await inRow(ada, 'a question', 'Delete')
+      await inRow(ada, 'a question', 'Delete')
+      await can.until(`!${inText('a question')}`, 3000, 'the deletion')
+      await deniz.until(`${row('an answer')}.querySelector('.quote').textContent === 'Deleted message'`, 3000, 'the deletion')
+    })
 
     await ada.menu('Group settings')
     await ada.click('Stop hosting')
@@ -884,6 +1003,7 @@ const parts = {
     await deniz.click('Start call')
     await ada.click('Join call')
     await timed('the new ones call each other with an old host', () => Promise.all([ada.hears([deniz], 5000), deniz.hears([ada], 5000)]))
+    await timed('a message still gets through an old host', async () => { await typeIn(ada, 'through the old host'); await press(ada, 'Enter', 13); await deniz.sees('through the old host') })
     await timed('and see why there are no cameras', () => ada.until(`[...document.querySelectorAll('button')].some((b) => b.disabled && /after the host updates Tincan/.test(b.ariaLabel + b.title))`, 3000, 'the reason'))
   },
 

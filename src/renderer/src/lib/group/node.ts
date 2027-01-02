@@ -29,9 +29,17 @@ export interface NodeEvents {
   /** New or changed, from anyone. `sent` is false while only this PC has them. */
   items(items: GroupItem[], sent: boolean): void
   record(r: GroupRecord): void
+  /** Another member is writing. */
+  typing(id: string): void
 }
 /** What moves files. See files.ts. */
-export interface FileHooks { message(from: string, m: FileMessage): void; piece(from: string, p: ArrayBuffer): void; links(): void }
+export interface FileHooks {
+  message(from: string, m: FileMessage): void
+  piece(from: string, p: ArrayBuffer): void
+  links(): void
+  /** A message was edited or deleted, so it may have lost its file. */
+  replaced(old: GroupItem, now: GroupItem): void
+}
 /** What runs the call. See call.ts. `links` is called when connections come or go. */
 export interface CallHooks { message(from: string, m: unknown): void; links(): void }
 export interface Draft { kind: GroupItem['kind']; body: string; target?: string; id?: string }
@@ -130,6 +138,8 @@ export class GroupNode {
   setAutoHost(autoHost: boolean) { return this.save({ autoHost }) }
 
   /** A new message, reaction or profile, or with the `id` of an own message its next version. */
+  typing() { for (const link of this.links.values()) void this.send(link, { t: 'typing', id: this.me }) }
+
   write(draft: Draft): Promise<GroupItem> {
     return this.inOrder(async () => {
       if (!this.roster || this.record.removed || this.ended) throw new Error('not-a-member')
@@ -143,6 +153,7 @@ export class GroupNode {
       await this.tools.store.put(this.group, [item], sent)
       if (!sent) this.waiting.add(id)
       this.events.items([item], sent)
+      if (old) this.files?.replaced(old, item)
       for (const link of this.links.values()) this.send(link, { t: 'items', items: [item] })
       return item
     })
@@ -465,6 +476,12 @@ export class GroupNode {
         return
       }
       case 'items': return this.receivedItems(from, link, m.items)
+      case 'typing': {
+        const id = this.role === 'host' ? from : m.id
+        if (id === this.me || !this.roster?.members.includes(id)) return
+        if (this.role === 'host') for (const [to, other] of this.links) if (to !== from) void this.send(other, { t: 'typing', id })
+        return this.events.typing(id)
+      }
       case 'have': {
         const sigs = new Map(m.ids.filter(([id]) => this.waiting.has(id)))
         if (!sigs.size) return
@@ -486,11 +503,16 @@ export class GroupNode {
     const good = items.filter((_, n) => checked[n])
       .map(({ id, kind, author, target, at, v, body, sig }) => ({ id, kind, author, target, at, v, body, sig }))
     if (!good.length) return
+    const old = await this.tools.store.items(this.group, good.filter((i) => i.kind === 'msg' && i.v > 1).map((i) => i.id))
     const changed = await this.tools.store.put(this.group, good, true)
     this.lastAt = Math.max(this.lastAt, ...good.map((i) => i.at))
     this.send(link, { t: 'have', ids: good.map((i) => [i.id, i.sig]) })
     if (!changed.length) return
     this.events.items(changed, true)
+    for (const item of changed) {
+      const before = old.find((i) => i.id === item.id)
+      if (before) this.files?.replaced(before, item)
+    }
     for (const [id, other] of this.links) if (id !== from) this.send(other, { t: 'items', items: changed })
   }
 

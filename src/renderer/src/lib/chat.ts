@@ -6,7 +6,14 @@ import type { FileProgress } from './group/files'
 export interface SavedFile { id: string; name: string; type: string; size: number; chunks: number }
 /** On the server in a two-person chat, on the members' computers in a group. */
 export type AnyFile = SavedFile | GroupFile
-export interface MessageBody { text: string; file?: AnyFile }
+export interface MessageBody {
+  text: string
+  file?: AnyFile
+  /** The message this one answers. */
+  reply?: string
+  /** Its author deleted it. The rest is empty then. */
+  deleted?: boolean
+}
 export interface Message extends MessageBody {
   id: string
   author: string
@@ -31,7 +38,9 @@ export interface ChatSource {
   readonly id: string
   /** Of the other person, or of the group. */
   readonly name: string
-  readonly state: { me: string; chat: Chat; loaded: boolean; uploads: Upload[]; notice: string | null }
+  readonly state: { me: string; chat: Chat; loaded: boolean; uploads: Upload[]; notice: string | null; typing: string[] }
+  /** Everyone in the chat, this person too. */
+  readonly people: string[]
   readonly unread: number
   /** Shown while there are no messages. */
   readonly empty: string
@@ -40,13 +49,23 @@ export interface ChatSource {
   subscribe(listener: () => void): () => void
   seen(): void
   notice(text: string | null): void
-  send(text: string): Promise<void>
+  send(text: string, reply?: string): Promise<void>
+  /** Takes the message away from everyone. */
+  erase(message: Message): Promise<void>
+  /** This person pressed a key. */
+  typing(): void
   sendFile(file: File): Promise<void> | void
   dismissUpload(id: string): void
   edit(message: Message, text: string): Promise<void>
   react(message: Message, emoji: string): Promise<void>
   retrySend(message: Message): Promise<void>
-  older(): void
+  /** Resolves to false when nothing could be loaded. */
+  older(): Promise<boolean>
+  /**
+   * Goes back through the whole history without showing it. `shown` gets all that is known so far, after each part, and returns
+   * whether to go on. Resolves to false when the connection ended before the beginning was reached.
+   */
+  everything(shown: (chat: Chat) => boolean): Promise<boolean>
   nameOf(id: string): string
   hueOf(id: string): number
   openFile(file: AnyFile): Promise<Blob>
@@ -54,6 +73,14 @@ export interface ChatSource {
   /** `from` is null when the person who sent it is no longer in the group. */
   fileState?(message: Message): FileProgress & { from: string | null }
   saveFile?(message: Message): Promise<void>
+}
+
+/** What was decrypted, with only the fields that belong there. */
+export function messageBody(value: unknown): MessageBody | null {
+  const { text, file, reply, deleted } = (value ?? {}) as Record<string, unknown>
+  if (typeof text !== 'string') return null
+  if (deleted === true) return { text: '', deleted }
+  return { text, ...(file ? { file: file as AnyFile } : {}), ...(typeof reply === 'string' && reply.length <= 100 ? { reply } : {}) }
 }
 
 /** Until someone picks a colour. The two are different, so names never look alike by chance. */
@@ -92,10 +119,10 @@ export function applyItems(chat: Chat, opened: OpenItem[], options: { history?: 
     if (item.kind === 'msg') {
       // An edit of a message on a page that is not loaded yet arrives with that page.
       if (!options.history && hasOlder && !messages.has(item.id) && item.at < oldest) continue
-      const body = value as MessageBody | null
+      const body = messageBody(value)
       messages.set(item.id, {
-        id: item.id, author: item.author, at: item.at, edited: item.editedAt !== null, state: waiting ? 'waiting' : 'sent',
-        text: body?.text ?? '', file: body?.file, unreadable: body === null
+        ...(body ?? { text: '' }), id: item.id, author: item.author, at: item.at, edited: item.editedAt !== null,
+        state: waiting ? 'waiting' : 'sent', unreadable: body === null
       })
     } else if (item.kind === 'react' && item.target) {
       reactions[item.target] = { ...reactions[item.target], [item.author]: (value as string[] | null) ?? [] }
@@ -113,7 +140,7 @@ export const newest = (chat: Chat, count: number): Chat =>
   (chat.messages.length > count ? { ...chat, messages: chat.messages.slice(-count), hasOlder: true } : chat)
 
 export const unreadCount = (chat: Chat, me: string, seenAt: number) =>
-  chat.messages.filter((m) => m.author !== me && m.at > seenAt).length
+  chat.messages.filter((m) => m.author !== me && !m.deleted && m.at > seenAt).length
 
 /** When the person last looked at a chat, by the clock its messages use. Kept over restarts. */
 export class LastSeen {

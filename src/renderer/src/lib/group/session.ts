@@ -1,7 +1,7 @@
 import type { ScreenChoice, Settings } from '../../../../../shared/app'
 import type { GroupItem, GroupRecord } from '../../../../../shared/group'
 import {
-  LastSeen, applyItems, emptyChat, newest, placeHue, toggled, unreadCount,
+  LastSeen, applyItems, emptyChat, messageBody, newest, placeHue, toggled, unreadCount,
   type AnyFile, type Chat, type ChatSource, type Message, type MessageBody, type OpenItem, type Upload
 } from '../chat'
 import { openCamera, openScreen, screenProblem } from '../capture'
@@ -13,6 +13,7 @@ import { carry, takeCall } from '../one-call'
 import { SharedSound } from '../shared-sound'
 import { Voices } from '../voices'
 import { isMuted, micOpen, type VoiceAction } from '../voice-state'
+import { Typing, nameParts } from '../words'
 import { GroupCall, noCall, type CallEnd, type GroupCallState } from './call'
 import { GroupFiles, groupFile, type FileProgress } from './files'
 import { webRtc } from './link'
@@ -26,6 +27,8 @@ export interface GroupState extends NodeState {
   chat: Chat
   loaded: boolean
   uploads: Upload[]
+  /** Who is writing right now. */
+  typing: string[]
   files: Record<string, FileProgress>
   notice: string | null
   autoHost: boolean
@@ -60,17 +63,19 @@ export class GroupSession implements ChatSource {
   private arrived: GroupItem[] = []
   private telling: ReturnType<typeof setTimeout> | undefined
   private naming = false
+  private writing = new Typing(() => this.node.typing(), (typing) => this.set({ typing }))
   readonly waitingNote = 'Sends when someone is hosting'
 
   private constructor(public record: GroupRecord, private settings: Settings, private tools: NodeTools) {
     this.state = {
-      me: record.me, chat: emptyChat, loaded: false, uploads: [], files: {}, notice: null, autoHost: record.autoHost,
+      me: record.me, chat: emptyChat, loaded: false, typing: [], uploads: [], files: {}, notice: null, autoHost: record.autoHost,
       phase: record.removed ? 'removed' : 'offline', host: null, online: [], roster: record.roster, call: noCall, limited: false
     }
     this.last = new LastSeen(this.id, (tools.now ?? Date.now)() + record.clock)
     this.node = new GroupNode(record, tools, {
       state: (s) => { this.set(s); this.call?.nodeChanged(); void this.saveProfile() },
       items: (items, sent) => this.received(items, sent),
+      typing: (id) => this.writing.sees(id),
       record: (next) => { this.record = next; this.set({ autoHost: next.autoHost }) }
     })
     this.files = new GroupFiles(this.node, tools.store, this.id,
@@ -105,6 +110,7 @@ export class GroupSession implements ChatSource {
   close = () => {
     window.removeEventListener('pagehide', this.close)
     clearTimeout(this.telling)
+    this.writing.close()
     this.call.close()
     this.stopLimited()
     carry(this.id, 0)
@@ -139,6 +145,7 @@ export class GroupSession implements ChatSource {
   setAutoHost(on: boolean) { return this.node.setAutoHost(on) }
   remove(member: string) { return this.node.remove(member) }
 
+  get people() { return this.state.roster?.members ?? [] }
   nameOf(id: string) { return id === this.state.me ? this.settings.name : this.state.chat.names[id] ?? 'New member' }
   hueOf(id: string) {
     const { roster } = this.state
@@ -271,6 +278,15 @@ export class GroupSession implements ChatSource {
   async older() {
     const { messages } = this.state.chat
     if (messages.length) await this.load(Math.min(...messages.map((m) => m.at)))
+    return messages.length > 0
+  }
+  async everything(shown: (chat: Chat) => boolean) {
+    for (let chat = emptyChat, before = 0; ;) {
+      const { items, more } = await this.tools.store.page(this.id, before, 1000)
+      chat = applyItems(chat, items.map((i) => openItem(i, false)), { history: true, more })
+      if (!shown(chat) || !more) return true
+      before = chat.messages[0].at
+    }
   }
 
   private received(items: GroupItem[], sent: boolean) {
@@ -278,7 +294,10 @@ export class GroupSession implements ChatSource {
     const known = new Map(chat.messages.map((m) => [m.id, m]))
     const opened = items.map((i) => openItem(i, !sent && known.get(i.id)?.state !== 'sent'))
     this.set({ chat: newest(applyItems(chat, opened), Math.max(SHOWN, chat.messages.length)) })
-    for (const item of items) this.sawFile(item, item.author !== me)
+    for (const item of items) {
+      this.sawFile(item, item.author !== me)
+      if (item.kind === 'msg') this.writing.stopped(item.author)
+    }
     this.arrived.push(...items.filter((i) => i.kind === 'msg' && i.author !== me && i.v === 1 && i.at > this.last.at))
     // Many messages can arrive at once after being away. They make one notification.
     if (this.arrived.length) this.telling ??= setTimeout(() => this.announce(), 300)
@@ -289,6 +308,9 @@ export class GroupSession implements ChatSource {
     if (document.hasFocus()) return
     playEffect('message')
     if (!this.settings.notifications) return
+    const call = items.find((i) => nameParts((readValue(i) as MessageBody | null)?.text ?? '', this.people.map((id) => this.nameOf(id)))
+      .some((part) => part.name === this.settings.name))
+    if (call) return notify(this.id, this.name, `${this.nameOf(call.author)} mentioned you`)
     const one = new Set(items.map((i) => i.author)).size === 1 ? this.nameOf(items[0].author) : null
     notify(this.id, this.name, items.length === 1 ? `${one} sent a message` : one ? `${one} sent ${items.length} messages` : `${items.length} new messages`)
   }
@@ -302,8 +324,13 @@ export class GroupSession implements ChatSource {
     }
   }
   private async put(body: MessageBody, id?: string) { await this.write({ kind: 'msg', body: JSON.stringify(body), id }) }
-  send(text: string) { return this.put({ text }) }
-  edit(message: Message, text: string) { return this.put({ text, file: message.file }, message.id) }
+  send(text: string, reply?: string) {
+    this.writing.sent()
+    return this.put({ text, reply })
+  }
+  edit({ id, file, reply }: Message, text: string) { return this.put({ text, file, reply }, id) }
+  erase(message: Message) { return this.put({ text: '', deleted: true }, message.id) }
+  typing() { this.writing.wrote() }
   /** Nothing fails for good in a group: what is not sent waits. */
   async retrySend() {}
   async react(message: Message, emoji: string) {
@@ -367,7 +394,8 @@ function readValue(item: GroupItem): unknown {
   let value: unknown
   try { value = JSON.parse(item.body) } catch { return null }
   if (item.kind === 'react') return Array.isArray(value) ? value.filter((e) => typeof e === 'string' && e.length <= 16).slice(0, 50) : []
-  const { text, name, hue } = (value ?? {}) as Record<string, unknown>
+  const { name, hue } = (value ?? {}) as Record<string, unknown>
   if (item.kind === 'profile') return typeof name === 'string' && name.trim() ? { name: name.trim().slice(0, 32), hue } : null
-  return typeof text === 'string' ? { text, file: groupFile(item) ?? undefined } : null
+  const body = messageBody(value)
+  return body && (body.deleted ? body : { ...body, file: groupFile(item) ?? undefined })
 }

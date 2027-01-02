@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import {
-  addWaiting, applyItems, emptyChat, newest, placeHue, reactionList, unreadCount, type Message, type OpenItem
+  addWaiting, applyItems, emptyChat, messageBody, newest, placeHue, reactionList, unreadCount, type Message, type OpenItem
 } from '../src/renderer/src/lib/chat'
 
 const msg = (id: string, author: string, at: number): OpenItem =>
@@ -38,4 +38,19 @@ test('a long history shows its newest part, without gaps', () => {
   for (const from of [300, 200, 100, 0, 400]) chat = newest(applyItems(chat, all.slice(from, from + 100)), 300)
   expect(chat.hasOlder).toBe(true)
   expect(chat.messages.map((m) => m.at)).toEqual(Array.from({ length: 300 }, (_, i) => 200 + i))
+})
+
+test('a deleted message stays in its place for going back, but does not count as unread', () => {
+  const gone: OpenItem = { item: { ...msg('2', 'can', 20).item, editedAt: 25 }, value: { text: '', deleted: true } }
+  const chat = applyItems(applyItems(emptyChat, [msg('1', 'can', 10), msg('2', 'can', 20)]), [gone])
+  expect(chat.messages.map((m) => [m.id, !!m.deleted])).toEqual([['1', false], ['2', true]])
+  expect(unreadCount(chat, 'me', 0)).toBe(1)
+})
+
+test('a message has only what belongs there', () => {
+  expect(messageBody({ text: 'hi', reply: 'abc', other: 1 })).toEqual({ text: 'hi', reply: 'abc' })
+  expect(messageBody({ text: 'hi', reply: 5 })).toEqual({ text: 'hi' })
+  expect(messageBody({ text: 'hi', reply: 'x'.repeat(200) })).toEqual({ text: 'hi' })
+  expect(messageBody({ text: 'secret', deleted: true, reply: 'abc' })).toEqual({ text: '', deleted: true })
+  for (const wrong of [null, 'hi', { text: 5 }, {}]) expect(messageBody(wrong)).toBe(null)
 })

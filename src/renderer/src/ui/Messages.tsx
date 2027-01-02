@@ -1,13 +1,15 @@
-import { ArrowDownToLine, FileIcon, Pencil, SmilePlus } from 'lucide-react'
-import { type CSSProperties, type SyntheticEvent, Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ArrowDownToLine, FileIcon, Pencil, Reply, SmilePlus, Trash2 } from 'lucide-react'
+import { type CSSProperties, type SyntheticEvent, Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { reactionList, type ChatSource, type Message } from '../lib/chat'
 import { isPicture } from '../lib/files'
+import { nameParts } from '../lib/words'
 
 const GROUP_MS = 5 * 60 * 1000
 const QUICK = ['👍', '❤️', '😂', '😮', '😢', '🔥', '🎉', '👀']
 const MORE = [...'😀😅😊😍😎🤔😴😭😡🤯🥳🤝🙏👏💪👋👌🤞💀🤡💯✅❌⭐💙💛🍕☕🎮🎵🚀🐐']
-const day = (at: number) => new Date(at).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
-const clock = (at: number) => new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+// Made once, because making one takes longer than drawing a message.
+const { format: day } = new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
+const { format: clock } = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' })
 
 export function fileSize(bytes: number) {
   const units = ['bytes', 'KB', 'MB', 'GB', 'TB']
@@ -17,8 +19,14 @@ export function fileSize(bytes: number) {
 }
 
 /** `state` is the chat's state at this moment. It is separate so that React sees it change. */
-export function Messages({ chat, state }: { chat: ChatSource; state: ChatSource['state'] }) {
-  const { messages, hasOlder } = state.chat
+export function Messages({ chat, state, target, onShow, onReply }: {
+  chat: ChatSource; state: ChatSource['state']
+  /** The message to go to. */
+  target: { id: string } | null
+  onShow(id: string): void; onReply?(message: Message): void
+}) {
+  const { hasOlder } = state.chat
+  const messages = useMemo(() => state.chat.messages.filter((m) => !m.deleted), [state.chat.messages])
   const list = useRef<HTMLDivElement>(null)
   const atEnd = useRef(true)
   const height = useRef(0)
@@ -43,6 +51,20 @@ export function Messages({ chat, state }: { chat: ChatSource; state: ChatSource[
     resized.observe(box.firstElementChild!)
     return () => resized.disconnect()
   }, [])
+  const goal = useRef(target)
+  useEffect(() => { goal.current = target }, [target])
+  // shortcut: loads every page on the way, fine for some thousand messages. Needs pages around one message when chats grow longer.
+  useEffect(() => {
+    if (!goal.current) return
+    const { id } = goal.current, row = document.getElementById(id)
+    if (!state.chat.messages.some((m) => m.id === id) && hasOlder) return void chat.older().then((loaded) => { if (!loaded) goal.current = null })
+    goal.current = null
+    if (!row) return
+    atEnd.current = false
+    row.scrollIntoView({ block: 'center' })
+    row.focus({ preventScroll: true })
+    row.animate([{ background: 'var(--hover)' }, {}], { duration: 2000, easing: 'ease-in' })
+  }, [target, state.chat])
   useEffect(() => {
     const editLast = () => {
       const last = chat.state.chat.messages.findLast((m) => m.author === chat.state.me && m.text)
@@ -69,7 +91,7 @@ export function Messages({ chat, state }: { chat: ChatSource; state: ChatSource[
           return (
             <Fragment key={m.id}>
               {newDay && <h2 className="day">{day(m.at)}</h2>}
-              <MessageRow chat={chat} state={state} message={m} lead={lead} fresh={m.at > openedAt}
+              <MessageRow chat={chat} state={state} message={m} lead={lead} fresh={m.at > openedAt} onShow={onShow} onReply={onReply}
                 editing={editing === m.id} onEdit={(on) => {
                   setEditing(on ? m.id : null)
                   if (!on) document.querySelector<HTMLElement>('.composer textarea')?.focus()
@@ -82,20 +104,26 @@ export function Messages({ chat, state }: { chat: ChatSource; state: ChatSource[
   )
 }
 
-function MessageRow({ chat, state, message: m, lead, fresh, editing, onEdit }: {
+function MessageRow({ chat, state, message: m, lead, fresh, editing, onEdit, onShow, onReply }: {
   chat: ChatSource; state: ChatSource['state']; message: Message; lead: boolean; fresh: boolean; editing: boolean; onEdit(on: boolean): void
+  onShow(id: string): void; onReply?(message: Message): void
 }) {
   const [picking, setPicking] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const parts = nameParts(m.text, chat.people.map((id) => chat.nameOf(id)))
+  const called = m.author !== state.me && parts.some((p) => p.name === chat.nameOf(state.me))
   const mine = m.author === state.me
   const reactions = reactionList(state.chat, m.id, state.me)
   const react = (emoji: string) => { setPicking(false); void chat.react(m, emoji) }
 
   return (
-    <article className="message" data-lead={lead} data-fresh={fresh} data-state={m.state} onKeyDown={(e) => { if (e.key === 'Escape') setPicking(false) }}>
+    <article id={m.id} tabIndex={-1} className="message" data-lead={lead} data-fresh={fresh} data-state={m.state} data-called={called}
+      onKeyDown={(e) => { if (e.key === 'Escape') { setPicking(false); setDeleting(false) } }}>
       {lead && <div className="byline"><strong style={{ '--own-hue': chat.hueOf(m.author) } as CSSProperties}>{chat.nameOf(m.author)}</strong><time>{clock(m.at)}</time></div>}
+      {m.reply && <Quote chat={chat} state={state} id={m.reply} onShow={onShow} />}
       {m.unreadable ? <p className="problem">This message could not be decrypted.</p>
         : editing ? <EditBox message={m} onDone={(text) => { onEdit(false); if (text && text !== m.text) void chat.edit(m, text) }} />
-          : m.text && <p className="text"><Linked text={m.text} />{m.edited && <span className="note"> edited</span>}</p>}
+          : m.text && <p className="text">{parts.map((p, i) => (p.name ? <Mention key={i} chat={chat} name={p.name} text={p.text} /> : <Linked key={i} text={p.text} />))}{m.edited && <span className="note"> edited</span>}</p>}
       {m.file && <Attachment key={m.file.id} chat={chat} state={state} message={m} />}
       {m.state === 'waiting' && chat.waitingNote && <p className="note">{chat.waitingNote}</p>}
       {m.state === 'failed' && <p className="problem">Not sent. <button className="link" onClick={() => void chat.retrySend(m)}>Try again</button></p>}
@@ -108,10 +136,18 @@ function MessageRow({ chat, state, message: m, lead, fresh, editing, onEdit }: {
           ))}
         </div>
       )}
-      {m.state === 'sent' && !editing && (
+      {deleting && (
+        <div className="edit">
+          <p>Delete this message for everyone?</p>
+          <div className="row"><button className="main" onClick={() => void chat.erase(m)}>Delete</button><button className="quiet" autoFocus onClick={() => setDeleting(false)}>Cancel</button></div>
+        </div>
+      )}
+      {m.state === 'sent' && !editing && !deleting && (
         <div className="actions" data-open={picking}>
           <button aria-label="React" title="React" aria-expanded={picking} onClick={() => setPicking(!picking)}><SmilePlus size={17} /></button>
+          {onReply && <button aria-label="Reply" title="Reply" onClick={() => onReply(m)}><Reply size={17} /></button>}
           {mine && m.text && <button aria-label="Edit" title="Edit" onClick={() => onEdit(true)}><Pencil size={16} /></button>}
+          {mine && <button aria-label="Delete" title="Delete" onClick={() => setDeleting(true)}><Trash2 size={16} /></button>}
           {picking && (
             <div className="picker" role="group" aria-label="Choose a reaction">
               {[...QUICK, ...MORE].map((emoji) => <button key={emoji} onClick={() => react(emoji)}>{emoji}</button>)}
@@ -121,6 +157,22 @@ function MessageRow({ chat, state, message: m, lead, fresh, editing, onEdit }: {
       )}
     </article>
   )
+}
+
+/** The start of the message that was answered. A click goes there. */
+function Quote({ chat, state, id, onShow }: { chat: ChatSource; state: ChatSource['state']; id: string; onShow(id: string): void }) {
+  const message = state.chat.messages.find((m) => m.id === id)
+  if (message?.deleted || (!message && !state.chat.hasOlder)) return <p className="quote note">Deleted message</p>
+  return (
+    <button className="quote" onClick={() => onShow(id)}>
+      {message && <strong style={{ '--own-hue': chat.hueOf(message.author) } as CSSProperties}>{chat.nameOf(message.author)}</strong>}
+      <span className="note">{message ? message.text || message.file?.name : 'An earlier message'}</span>
+    </button>
+  )
+}
+
+function Mention({ chat, name, text }: { chat: ChatSource; name: string; text: string }) {
+  return <strong className="mention" style={{ '--own-hue': chat.hueOf(chat.people.find((id) => chat.nameOf(id) === name)!) } as CSSProperties}>{text}</strong>
 }
 
 function EditBox({ message, onDone }: { message: Message; onDone(text: string | null): void }) {

@@ -8,7 +8,8 @@ Chat, voice, video and screen sharing for two people, and groups of up to six. N
 - Push-to-talk, mute and deafen keys that work while another app or game is in front
 - Screen sharing at 720p, 1080p, 1440p or 2160p, each at 30 or 60 fps, with computer sound on Windows and macOS
 - Video calls
-- Messages with editing and emoji reactions, saved and end-to-end encrypted
+- Messages with replies, mentions, editing, deleting and emoji reactions, saved and end-to-end encrypted
+- Search through the whole history
 - Your own name colour, which the other person sees too
 - Pictures and files. Up to 50 MB is saved on the server; larger files go straight to the other computer
 - Groups of up to six, hosted by the computer of one of you (beta), with chat, files, voice calls, cameras and screen sharing

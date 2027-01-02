@@ -10,6 +10,8 @@ export type LinkMessage =
   | { t: 'index'; day: number; ids: [id: string, v: number, sig: string][]; more: boolean }
   | { t: 'items'; items: GroupItem[] }
   | { t: 'have'; ids: [id: string, sig: string][] }
+  /** Someone is writing. The host passes it on and fills in who. */
+  | { t: 'typing'; id: string }
   | FileMessage
   | CallMessage
 export type FileMessage =

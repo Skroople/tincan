@@ -15,6 +15,7 @@ import { Mic, type MicLevel } from './mic'
 import { notify } from './notify'
 import { SharedSound } from './shared-sound'
 import { initialVoice, isMuted, micOpen, voice, type VoiceAction, type VoiceState } from './voice-state'
+import { Typing } from './words'
 
 export interface SessionState {
   me: MemberId
@@ -24,6 +25,8 @@ export interface SessionState {
   chat: Chat
   loaded: boolean
   uploads: Upload[]
+  /** Whether the other person is writing right now. */
+  typing: string[]
   transfers: Transfer[]
   phase: Phase
   voice: VoiceState
@@ -66,7 +69,7 @@ export class Session implements ChatSource {
     account: Account, private key: CryptoKey, me: MemberId, private settings: Settings
   ) {
     this.state = {
-      me, connected: false, online: false, replaced: false, chat: emptyChat, loaded: false, uploads: [], transfers: [],
+      me, connected: false, online: false, replaced: false, chat: emptyChat, loaded: false, uploads: [], typing: [], transfers: [],
       phase: 'idle', voice: voice(initialVoice, { a: 'push-to-talk', on: settings.micMode === 'push-to-talk' }),
       peer: QUIET_PEER, stats: null, startedAt: null, camera: null, screen: null, notice: null
     }
@@ -96,7 +99,10 @@ export class Session implements ChatSource {
       },
       items: (message) => void this.inOrder(async () => {
         const opened = await openItems(key, message.items)
-        for (const item of message.items) this.settle(item)
+        for (const item of message.items) {
+          this.settle(item)
+          if (item.kind === 'msg') this.writing.stopped(item.author)
+        }
         if (message.reason !== 'history') this.announce(message.items)
         this.set({
           loaded: true,
@@ -112,8 +118,9 @@ export class Session implements ChatSource {
       presence: (online) => this.set({ online }),
       signal: (from, body) => void this.inOrder(async () => {
         if (from === this.state.me) return
-        const signal = await decryptJson<CallSignal | FileSignal>(key, body, `signal:${from}`)
-        if (signal.k.startsWith('file-')) await this.fileSignal(signal as FileSignal)
+        const signal = await decryptJson<CallSignal | FileSignal | { k: 'typing' }>(key, body, `signal:${from}`)
+        if (signal.k === 'typing') this.writing.sees(from)
+        else if (signal.k.startsWith('file-')) await this.fileSignal(signal as FileSignal)
         else await this.call.receive(signal as CallSignal)
       }),
       replaced: () => { this.call.hangUp(); this.set({ replaced: true, connected: false }) }
@@ -133,6 +140,7 @@ export class Session implements ChatSource {
 
   close() {
     this.call.hangUp()
+    this.writing.close()
     for (const transfer of this.transfers.values()) transfer.stop()
     this.connection.close()
     window.removeEventListener('online', this.retry)
@@ -156,7 +164,7 @@ export class Session implements ChatSource {
   private inOrder(work: () => Promise<void>) {
     return (this.incoming = this.incoming.then(work).catch((error) => console.warn('incoming', error)))
   }
-  private async signal(s: CallSignal | FileSignal) {
+  private async signal(s: CallSignal | FileSignal | { k: 'typing' }) {
     // Encryption may finish out of order, so sending is queued too.
     this.outgoing = this.outgoing.then(async () => {
       this.connection.signal(await encryptJson(this.key, s, `signal:${this.state.me}`))
@@ -164,6 +172,7 @@ export class Session implements ChatSource {
     await this.outgoing
   }
   private outgoing = Promise.resolve()
+  private writing = new Typing(() => { if (this.state.online) void this.signal({ k: 'typing' }) }, (typing) => this.set({ typing }))
 
   // ---- chat ----
 
@@ -196,17 +205,27 @@ export class Session implements ChatSource {
     this.set({ chat: addWaiting(this.state.chat, message) })
   }
 
-  async send(text: string, file?: MessageBody['file']) {
+  send(text: string, reply?: string) {
+    this.writing.sent()
+    return this.post({ text, reply })
+  }
+  private async post(body: MessageBody) {
     const id = randomId()
-    this.showWaiting(id, { text, file })
-    await this.put(id, 'msg', { text, file })
+    this.showWaiting(id, body)
+    await this.put(id, 'msg', body)
   }
-  async edit(message: Message, text: string) {
-    await this.put(message.id, 'msg', { text, file: message.file })
+  async edit({ id, file, reply }: Message, text: string) {
+    await this.put(id, 'msg', { text, file, reply })
   }
+  async erase(message: Message) {
+    const body = { text: '', deleted: true }
+    this.set({ chat: { ...this.state.chat, messages: this.state.chat.messages.map((m) => (m.id === message.id ? { ...m, ...body, file: undefined } : m)) } })
+    await this.put(message.id, 'msg', body)
+  }
+  typing() { this.writing.wrote() }
   async retrySend(message: Message) {
     this.set({ chat: setMessageState(this.state.chat, message.id, 'waiting') })
-    await this.put(message.id, 'msg', { text: message.text, file: message.file })
+    await this.put(message.id, 'msg', { text: message.text, file: message.file, reply: message.reply })
   }
   async react(message: Message, emoji: string) {
     const { me, chat } = this.state
@@ -221,9 +240,24 @@ export class Session implements ChatSource {
     const { name, hue } = this.settings
     await this.put(`p:${this.state.me}`, 'profile', { name, hue })
   }
-  older() {
-    const oldest = this.state.chat.messages.find((m) => m.state === 'sent')
-    if (oldest) this.connection.history(oldest.at)
+  private pageBefore(chat: Chat) { return this.connection.history(chat.messages.find((m) => m.state === 'sent')?.at ?? 0) }
+  async older() {
+    const page = await this.pageBefore(this.state.chat)
+    // In order, so that an edit which arrives right after the page is not lost.
+    if (page) await this.inOrder(async () => {
+      const opened = await openItems(this.key, page.items)
+      this.set({ chat: applyItems(this.state.chat, opened, { history: true, more: page.more }) })
+    })
+    return !!page
+  }
+  async everything(shown: (chat: Chat) => boolean) {
+    let chat = emptyChat
+    do {
+      const page = await this.pageBefore(chat)
+      if (!page) return false
+      chat = applyItems(chat, await openItems(this.key, page.items), { history: true, more: page.more })
+    } while (shown(chat) && chat.hasOlder)
+    return true
   }
 
   get theirHue() { return this.state.chat.hues[otherMember(this.state.me)] ?? defaultHue(otherMember(this.state.me)) }
@@ -231,6 +265,7 @@ export class Session implements ChatSource {
   get name() { return this.theirName ?? 'Them' }
   get unread() { return unreadCount(this.state.chat, this.state.me, this.last.at) }
   seen() { if (this.last.look(this.state.chat)) this.set({}) }
+  get people() { return ['a', 'b'] }
   nameOf(id: string) { return id === this.state.me ? this.settings.name : this.theirName ?? 'Them' }
   hueOf(id: string) { return id === this.state.me ? this.myHue : this.theirHue }
   get waitingNote() { return this.state.connected ? '' : 'Sends when you are back online' }
@@ -266,7 +301,7 @@ export class Session implements ChatSource {
     try {
       const saved = await this.files.upload(file, (done) => update({ done }))
       update(null)
-      await this.send('', saved)
+      await this.post({ text: '', file: saved })
     } catch (error) {
       update({ error: (error as Error).message })
     }

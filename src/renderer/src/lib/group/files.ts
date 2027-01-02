@@ -117,6 +117,26 @@ export class GroupFiles implements FileHooks {
     return new Blob(parts, { type: isPicture(file) ? file.type : 'application/octet-stream' })
   }
 
+  replaced(old: GroupItem, now: GroupItem) {
+    this.known.delete(now.id)
+    const file = groupFile(old)
+    if (file && groupFile(now)?.id !== file.id) this.drop(file.id).catch(() => {})
+  }
+  private async drop(id: string) {
+    // Another message may have the same file, and its author did not delete it.
+    for (let before = 0, more = true; more;) {
+      const page = await this.store.page(this.group, before, 1000)
+      const messages = page.items.filter((i) => i.kind === 'msg')
+      if (messages.some((i) => groupFile(i)?.id === id)) return
+      more = page.more
+      before = Math.min(...messages.map((i) => i.at))
+    }
+    for (const [n, r] of this.requests) if (r.job.file.id === id) this.requests.delete(n)
+    const job = this.jobs.get(id)
+    if (job) this.show(job, 'failed')
+    await this.store.dropFile(this.group, id)
+  }
+
   close() {
     clearTimeout(this.timer)
     this.jobs.clear()

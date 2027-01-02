@@ -179,3 +179,88 @@ test('a call that someone starts rings once and shows who started it', async () 
   expect(sounds).toEqual(['join', 'ring', 'mute', 'leave'])
   expect(notes).toHaveLength(1)
 })
+
+// ---- replies, deleting, mentions, typing and search ----
+
+test('a reply names its message, also after an edit', async () => {
+  const { ada, can } = await two()
+  await ada.s.send('pizza?')
+  await until(() => texts(can.s).length === 1, 'question')
+  await can.s.send('yes', can.s.state.chat.messages[0].id)
+  await until(() => texts(ada.s).length === 2, 'answer')
+  const answer = () => ada.s.state.chat.messages[1]
+  expect(answer().reply).toBe(ada.s.state.chat.messages[0].id)
+  await can.s.edit(can.s.state.chat.messages[1], 'yes!')
+  await until(() => answer().text === 'yes!', 'edit')
+  expect(answer().reply).toBe(ada.s.state.chat.messages[0].id)
+})
+
+test('deleting a message takes its text and file away from everyone, also later', async () => {
+  const { ada, can } = await two()
+  await ada.s.sendFile(new File([new Uint8Array(3000).fill(7)], 'photo.png', { type: 'image/png' }))
+  await until(() => can.s.state.chat.messages.length === 1, 'picture')
+  const message = can.s.state.chat.messages[0], group = ada.s.id, file = message.file!.id
+  await until(() => can.p.store.hasFile(group, file), 'copy')
+  can.s.close()
+  await ada.s.erase(ada.s.state.chat.messages[0])
+  await until(async () => !(await ada.p.store.hasFile(group, file)), 'the file of the author is gone')
+  const again = await reopen('Can', can.p)
+  await until(() => again.state.chat.messages[0].deleted, 'deleted')
+  expect(again.state.chat.messages[0]).toMatchObject({ id: message.id, text: '' })
+  expect(again.state.chat.messages[0].file).toBe(undefined)
+  await until(async () => !(await can.p.store.hasFile(group, file)), 'the copy is gone')
+  expect(JSON.stringify(await can.p.store.items(group, [message.id]))).not.toContain('photo.png')
+})
+
+test('deleting a message that names the file of someone else keeps that file', async () => {
+  const { ada, can } = await two()
+  await ada.s.sendFile(new File([new Uint8Array(3000).fill(7)], 'photo.png', { type: 'image/png' }))
+  await until(() => can.s.state.chat.messages.length === 1, 'picture')
+  const { file } = can.s.state.chat.messages[0]
+  can.p.node = (can.s as unknown as { node: Person['node'] }).node
+  const fake = await can.p.node.write({ kind: 'msg', body: JSON.stringify({ text: '', file }) })
+  await until(() => ada.s.state.chat.messages.length === 2, 'second')
+  await can.p.node.write({ kind: 'msg', body: JSON.stringify({ text: '', deleted: true }), id: fake.id })
+  await until(() => ada.s.state.chat.messages[1].deleted, 'deleted')
+  await wait(50)
+  expect(await ada.p.store.hasFile(ada.s.id, file!.id)).toBe(true)
+})
+
+test('the notification says who mentioned you, and nobody else gets it', async () => {
+  const { net, ada, can } = await two()
+  const deniz = await session('Deniz', net, ada.s.record.code)
+  await until(() => can.s.nameOf(deniz.p.me) === 'Deniz' && deniz.s.nameOf(ada.p.me) === 'Ada', 'names')
+  await ada.s.send('@can are you there?')
+  await until(() => notes.length === 2, 'notifications')
+  expect(notes.sort()).toEqual(['Friends: Ada mentioned you', 'Friends: Ada sent a message'])
+})
+
+test('everyone sees who is typing, until the message arrives', async () => {
+  const { net, ada, can } = await two()
+  const deniz = await session('Deniz', net, ada.s.record.code)
+  await until(() => deniz.s.state.phase === 'joined' && ada.s.state.online.length === 3, 'three')
+  can.s.typing()
+  await until(() => deniz.s.state.typing[0] === can.p.me && ada.s.state.typing[0] === can.p.me, 'typing')
+  expect(can.s.state.typing).toEqual([])
+  await can.s.send('hello')
+  await until(() => !deniz.s.state.typing.length && !ada.s.state.typing.length, 'the end')
+  ada.s.typing()
+  await until(() => deniz.s.state.typing[0] === ada.p.me && can.s.state.typing[0] === ada.p.me, 'the host types')
+})
+
+test('a search goes through the whole history without changing what is shown', async () => {
+  const net = new FakeNetwork()
+  const ada = await session('Ada', net, undefined, async (p) => {
+    p.open()
+    await until(() => p.state.phase === 'hosting', 'hosting')
+    for (let i = 0; i < 1100; i++) await p.node.write({ kind: 'msg', body: JSON.stringify({ text: `${i}` }) })
+  })
+  const before = ada.s.state.chat, sizes: number[] = []
+  let first = ''
+  expect(await ada.s.everything((chat) => { sizes.push(chat.messages.length); first = chat.messages[0].text; return true })).toBe(true)
+  expect([sizes.at(-1), first]).toEqual([1100, '0'])
+  expect(ada.s.state.chat).toBe(before)
+  sizes.length = 0
+  await ada.s.everything((chat) => { sizes.push(chat.messages.length); return false })
+  expect(sizes.length).toBe(1)
+})

@@ -161,7 +161,9 @@ input.hue:active::-webkit-slider-thumb { scale: 1.15; }
 .call-bar button:not(.main) { background: var(--hover); }
 
 /* chat */
-.chat-head { flex: none; display: flex; padding: 8px 10px 0; }
+.chat-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.chat-bar { flex: none; display: flex; align-items: center; gap: 4px; padding: 8px 10px 0; }
+.chat-head { flex: 1; min-width: 0; display: flex; }
 button.chat-name { max-width: 100%; padding: 0 12px; anchor-name: --chats; }
 .chat-name strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 16px; font-weight: 600; color: var(--text); }
 .chat-name svg { flex: none; }
@@ -179,7 +181,7 @@ button.chat-name { max-width: 100%; padding: 0 12px; anchor-name: --chats; }
 .banner a { padding-right: 12px; }
 .drop { position: absolute; inset: 10px; z-index: 2; display: grid; place-items: center; border: 2px solid var(--you); border-radius: 16px; background: var(--panel); font-size: 30px; font-weight: 600; letter-spacing: -0.02em; text-align: center; pointer-events: none; }
 .messages { flex: 1; min-height: 0; overflow-y: auto; }
-.column { min-height: 100%; max-width: 860px; display: flex; flex-direction: column; justify-content: flex-end; padding: 16px 22px; }
+.column { min-height: 100%; max-width: 860px; display: flex; flex-direction: column; justify-content: flex-end; padding: 16px 22px 4px; }
 .older { align-self: flex-start; margin: 0 0 8px -18px; }
 .empty { color: var(--soft); max-width: 44ch; }
 .day { margin: 26px 0 2px; font-size: 15px; }
@@ -190,6 +192,13 @@ button.chat-name { max-width: 100%; padding: 0 12px; anchor-name: --chats; }
 .byline { display: flex; align-items: baseline; gap: 9px; }
 .byline strong { --own: oklch(0.8 0.14 var(--own-hue)); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--own); }
 .byline time { color: var(--soft); font-size: 13px; font-variant-numeric: tabular-nums; }
+.message[data-called='true'] { background: #2b2820; }
+.message:focus { outline: none; }
+.mention, .quote strong, .names button { --own: oklch(0.8 0.14 var(--own-hue)); color: var(--own); font-weight: 600; }
+.quote { display: flex; align-items: baseline; justify-content: flex-start; gap: 7px; max-width: min(70ch, 100%); min-height: 0; margin: 4px 0 2px; padding: 4px 12px; border-radius: 10px; background: var(--raised); font-size: 13px; }
+.quote strong { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quote .note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+p.quote { width: fit-content; }
 .text { max-width: 70ch; white-space: pre-wrap; overflow-wrap: anywhere; }
 .picture { display: block; max-width: 100%; height: auto; margin: 6px 0; padding: 0; border-radius: 14px; background: none; }
 .picture img { display: block; max-width: min(420px, 100%); max-height: 300px; border-radius: 14px; }
@@ -220,11 +229,31 @@ progress { width: 120px; height: 8px; appearance: none; border: 0; border-radius
 progress::-webkit-progress-bar { background: var(--raised); }
 progress::-webkit-progress-value { background: var(--you); border-radius: 4px; transition: width 0.3s linear; }
 
-.composer { display: flex; align-items: flex-end; gap: 2px; margin: 0 10px 10px; padding: 6px; border-radius: 26px; background: var(--raised); }
+.typing { flex: none; height: 22px; padding: 0 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer { position: relative; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 2px; margin: 0 10px 10px; padding: 6px; border-radius: 26px; background: var(--raised); }
+.replying { flex: 0 0 100%; min-width: 0; display: flex; align-items: center; gap: 8px; padding-left: 12px; font-size: 14px; }
+.replying .control { width: 32px; min-height: 32px; }
+.replying > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.names { position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 2; display: grid; min-width: 200px; max-width: 100%; padding: 8px; border-radius: 20px; background: var(--raised); }
+.names button { justify-content: flex-start; overflow: hidden; text-overflow: ellipsis; padding: 0 14px; border-radius: 12px; background: none; }
+.names button:hover, .names button[aria-selected='true'] { background: var(--hover); }
 .composer:focus-within { box-shadow: inset 0 0 0 2px #6b6b6b; }
 .composer textarea { flex: 1; min-height: 40px; max-height: 200px; padding: 9px 4px; border: 0; border-radius: 0; background: none; outline: none; field-sizing: content; }
 .composer ::placeholder { color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .composer .control:hover:not(:disabled) { background: var(--hover); }
+
+.search { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; background: var(--panel); }
+.search-box { flex: none; display: flex; gap: 6px; padding: 8px 10px 0; }
+.search-box input { flex: 1; min-width: 0; min-height: 44px; padding: 0 16px; border: 0; border-radius: 22px; outline: none; background: var(--raised); }
+.search-box input:focus { box-shadow: inset 0 0 0 2px #6b6b6b; }
+.search-box input::-webkit-search-cancel-button { display: none; }
+.search-box input::placeholder { color: var(--soft); }
+.search > .note { min-height: 20px; margin: 8px 22px 4px; }
+.search ul { flex: 1; min-height: 0; overflow-y: auto; list-style: none; margin: 0; padding: 0 10px 10px; }
+.search li button { display: grid; gap: 2px; justify-content: start; justify-items: start; width: 100%; padding: 8px 12px; border-radius: 12px; background: none; text-align: left; }
+.search li button:hover { background: var(--hover); }
+.search .byline { max-width: 100%; }
+.search .text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; font-weight: 400; white-space: normal; }
 
 /* start */
 .form { min-width: 0; overflow: auto; display: grid; align-content: center; padding: 32px clamp(24px, 8vw, 96px); background: var(--panel); }
