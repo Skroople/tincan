@@ -34,7 +34,7 @@ export const ringWins = (me: MemberId, phase: Phase): 'answer' | 'ignore' | 'rin
   phase === 'calling' ? (me === 'b' ? 'answer' : 'ignore') : phase === 'idle' ? 'ring' : 'ignore'
 
 /** Mbps at 30 and at 60 fps. */
-const SCREEN_MBPS = { 480: [1.5, 2.5], 720: [4, 6], 1080: [8, 12], 1440: [14, 20], 2160: [25, 40] } as const
+const SCREEN_MBPS = { 720: [4, 6], 1080: [8, 12], 1440: [14, 20], 2160: [25, 40] } as const
 
 /** What sharing with this choice sends, in Mbps. */
 export const screenMbps = ({ height, fps }: ScreenChoice) => SCREEN_MBPS[height][fps === 60 ? 1 : 0]

@@ -1,7 +1,7 @@
 // Runs real copies of Tincan against a local server and checks that groups work between them.
-// Usage: npm run build, then node scripts/groups.mjs [chat] [file] [host] [voice] [video] [slow] [sizes] [switch] [quit] [six] [old]. Without names it runs all parts.
+// Usage: npm run build, then node scripts/groups.mjs [chat] [file] [host] [voice] [video] [slow] [sizes] [switch] [quit] [six] [old] [voiced]. Without names it runs all parts.
 // MINUTES=10 makes the part `six` end with a call of that length.
-// OLD=<folder with a build of version 0.4.1> runs the part `old`.
+// OLD=<folder with a build of version 0.4.1> runs the part `old`, and OLD_VOICE=<folder with version 0.5.0> the part `voiced`.
 // SERVER=<port> lets several runs go on at the same time. They use the ports from there on, so leave 100 between them.
 // Set TINCAN_APP to test a packaged program. It must be built with enableNodeCliInspectArguments: true, unlike the released one.
 import { execFileSync, spawn } from 'node:child_process'
@@ -164,7 +164,7 @@ const PICTURES = (me) => `(() => {
         g.fillRect((i * 211 + n * (3 + i % 7)) % width, height * (0.3 + (i * 0.137) % 0.6), width / 14, height / 12)
       }
       // Needs as many bits as it can get, like a game.
-      if (kind === 'screen') for (let i = 0; i < 2; i++) g.drawImage(noise, (i * 311 + n * 37) % width, height * (0.3 + (i % 4) * 0.15))
+      if (kind === 'screen') for (let i = 0; i < 2; i++) g.drawImage(noise, (i * 311 + n * 37) % width, height * (0.3 + (i % 4) * 0.15), height / 4.5, height / 4.5)
       if (out.desiredSize > 0) out.write(new VideoFrame(canvas, { timestamp: Math.round((now - start) * 1000) })).catch(() => {})
       setTimeout(draw, Math.max(0, start + (n + 1) * 1000 / fps - performance.now()))
     }
@@ -679,7 +679,7 @@ const parts = {
     await ada.click('Start call')
     await can.click('Join call')
     await can.hears([ada], 5000)
-    for (const height of [480, 720, 1080, 1440, 2160]) for (const fps of [30, 60]) {
+    for (const height of [720, 1080, 1440, 2160]) for (const fps of [30, 60]) {
       await ada.share(height, fps)
       let got
       for (const end = Date.now() + 12000; Date.now() < end;) {
@@ -851,6 +851,35 @@ const parts = {
   },
 
   /** Ada hosts with 0.4.1, then Can hosts with this version. */
+  /** 0.5.0 knows group calls without video. */
+  async voiced() {
+    if (!process.env.OLD_VOICE) return console.log('skipped, because OLD_VOICE is not set')
+    const all = await people(3, [undefined, process.env.OLD_VOICE]), [ada, can, deniz] = all
+    check(await can.main.run(`process.mainModule.require('electron').app.getVersion()`) === '0.5.0', 'Can has 0.5.0')
+    const code = await ada.startGroup('Mixed video')
+    await can.join(code)
+    await deniz.join(code)
+    await ada.click('Start call')
+    for (const p of [can, deniz]) await p.click('Join call')
+    const hearAll = () => Promise.all(all.map((p) => p.hears(all.filter((o) => o !== p), 5000)))
+    await timed('everyone hears everyone with an old guest', hearAll)
+    await ada.click('Turn camera on')
+    await deniz.share(720, 30)
+    await timed('the new ones see each other', () => Promise.all([shows([deniz], [ada], null, 5000), shows([ada], [ada], deniz, 5000)]))
+    await timed('and everyone still hears everyone', hearAll)
+    for (const p of [deniz, can, ada]) await p.click('Leave')
+
+    await ada.menu('Group settings')
+    await ada.click('Stop hosting')
+    await can.click('Host on this PC')
+    await deniz.sees('Start call', 15000)
+    await ada.run(`document.querySelector('dialog[open]')?.close()`)
+    await deniz.click('Start call')
+    await ada.click('Join call')
+    await timed('the new ones call each other with an old host', () => Promise.all([ada.hears([deniz], 5000), deniz.hears([ada], 5000)]))
+    await timed('and see why there are no cameras', () => ada.until(`[...document.querySelectorAll('button')].some((b) => b.disabled && /after the host updates Tincan/.test(b.ariaLabel + b.title))`, 3000, 'the reason'))
+  },
+
   async old() {
     if (!process.env.OLD) return console.log('skipped, because OLD is not set')
     const [ada, can, deniz] = await people(3, [process.env.OLD])

@@ -6,7 +6,7 @@ Chat, voice, video and screen sharing for two people, and group chat with voice 
 
 - Voice calls with mute, deafen, noise reduction, and voice activation or push-to-talk
 - Push-to-talk, mute and deafen keys that work while another app or game is in front
-- Screen sharing at 480p, 720p, 1080p, 1440p or 2160p, each at 30 or 60 fps, with computer sound on Windows and macOS
+- Screen sharing at 720p, 1080p, 1440p or 2160p, each at 30 or 60 fps, with computer sound on Windows and macOS
 - Video calls
 - Messages with editing and emoji reactions, saved and end-to-end encrypted
 - Your own name colour, which the other person sees too

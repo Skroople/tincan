@@ -14,8 +14,8 @@ test('every screen quality has its own limits at 30 and 60 fps', () => {
     expect([scale, maxFramerate]).toEqual([1, fps])
     return maxBitrate / 1e6
   }))
-  expect(SCREEN_HEIGHTS).toEqual([480, 720, 1080, 1440, 2160])
-  expect(mbps).toEqual([[1.5, 2.5], [4, 6], [8, 12], [14, 20], [25, 40]])
+  expect(SCREEN_HEIGHTS).toEqual([720, 1080, 1440, 2160])
+  expect(mbps).toEqual([[4, 6], [8, 12], [14, 20], [25, 40]])
 })
 
 test('relaying leaves small pictures as they are and scales 1440p down', () => {

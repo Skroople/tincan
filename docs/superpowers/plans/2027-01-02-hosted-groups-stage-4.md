@@ -16,7 +16,7 @@ The user approved decisions in advance on 2 January 2027. Where these differ fro
 
 1. **Only video uses the helper.** Voice stays in the host's window, where it is tested and works with 0.5.0.
 2. **The video connection opens when somebody first turns on a camera or a screen.** A call with voices only starts no helper and causes no firewall question.
-3. **All five qualities in groups, 480p to 2160p at 30 or 60 fps.** The user asked for them after the spec was written. The picker says what the chosen one costs the host's upload.
+3. **All qualities in groups, 720p to 2160p at 30 or 60 fps** (480p was removed during the build, at the user's wish). The user asked for them after the spec was written. The picker says what the chosen one costs the host's upload.
 4. **H.264 only.** The helper cannot convert video, so everyone must be able to decode what one person sends, and H.264 is the codec that every system has.
 5. **Two sizes.** Camera: 720p30 at 1.5 Mbps and 360p30 at 0.35 Mbps. Screen: the chosen quality, and 720p30 at 3 Mbps (360p30 at 1 Mbps when 720p or less was chosen).
 6. **The size follows each viewer's own connection,** judged by lost packets and by a growing delay. Viewers start with the small size and get the large one when the line stays clean.
@@ -155,7 +155,7 @@ Messages without the new fields mean camera and screen off, and no video. A desc
 **Files:** modify `scripts/groups.mjs` (part `video`), create `docs/superpowers/results/2027-01-02-hosted-groups-stage-4.md`.
 
 - [ ] Six apps with made-up cameras and one shared screen. Pass marks: every picture shows the right person; first picture within 3 s; helper under 5% of all cores and no lost voice; only one can share; the sharer quits, the host's helper is killed, a guest loses the network, the host leaves the call; a viewer limited to 2 Mbps gets the small size while the others keep the large one; 0.5.0 as a guest and as a host still talks.
-- [ ] Each quality from 480p30 to 2160p60 between two apps in a group: size and frame rate as received.
+- [ ] Each quality from 720p30 to 2160p60 between two apps in a group: size and frame rate as received.
 - [ ] Run every older part again. Write the results. Commit.
 
 ### Task 7: Documents

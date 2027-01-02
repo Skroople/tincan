@@ -38,7 +38,7 @@ export interface Settings {
   /** The most that video in groups on this PC may upload, in Mbps. 0 for no limit. */
   videoLimit: number
 }
-export const SCREEN_HEIGHTS = [480, 720, 1080, 1440, 2160] as const
+export const SCREEN_HEIGHTS = [720, 1080, 1440, 2160] as const
 export interface ScreenChoice { height: (typeof SCREEN_HEIGHTS)[number]; fps: 30 | 60; sound: boolean }
 
 export const DEFAULT_SETTINGS: Settings = {

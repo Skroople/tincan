@@ -1,7 +1,7 @@
 import { app, safeStorage } from 'electron'
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { DEFAULT_SETTINGS, type Account, type Settings } from '../../shared/app'
+import { DEFAULT_SETTINGS, SCREEN_HEIGHTS, type Account, type Settings } from '../../shared/app'
 
 const file = (name: string) => join(app.getPath('userData'), name)
 
@@ -13,7 +13,10 @@ export function write(name: string, data: string | Buffer) {
 
 export function loadSettings(): Settings {
   try {
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(readFileSync(file('settings.json'), 'utf8')) }
+    const settings: Settings = { ...DEFAULT_SETTINGS, ...JSON.parse(readFileSync(file('settings.json'), 'utf8')) }
+    // 0.5.0 also offered 480p.
+    if (!SCREEN_HEIGHTS.includes(settings.screen.height)) settings.screen = { ...settings.screen, height: 720 }
+    return settings
   } catch {
     return DEFAULT_SETTINGS
   }
