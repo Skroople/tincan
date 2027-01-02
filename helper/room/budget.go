@@ -16,6 +16,8 @@ const (
 	lostTooMuch = 0.05
 	slowerBy    = 100 * time.Millisecond
 	bestFor     = 60 * time.Second
+	// A report can still be about what was sent this long ago.
+	reportAge = 2 * time.Second
 )
 
 // link judges how much one viewer's connection carries. It gives more step by step while that goes well, and less at
@@ -30,6 +32,8 @@ type link struct {
 	lastStep time.Time
 	worked   float64 // what the viewer got before the last step up, 0 when that is no longer known to work
 	wait     time.Duration
+	most     float64 // the most that the viewer got lately
+	mostAt   time.Time
 	best     time.Duration // the lowest delay lately
 	bestAt   time.Time
 }
@@ -50,10 +54,13 @@ func (l *link) report(now time.Time, lost float64, delay time.Duration) {
 
 // allowed returns the bits per second to stay under. `sending` is what the viewer got until now.
 func (l *link) allowed(now time.Time, sending int) int {
+	if float64(sending) >= l.most || now.Sub(l.mostAt) > reportAge {
+		l.most, l.mostAt = float64(sending), now
+	}
 	switch behind := l.behind; {
 	case behind && now.After(l.settled):
 		// A short burst of loss says little about how much fits, so it halves the guess at most.
-		less := max(0.7*(1-l.lost), 0.5) * min(l.allow, float64(sending))
+		less := max(0.7*(1-l.lost), 0.5) * min(l.allow, l.most)
 		if now.Sub(l.lastStep) < tryTime {
 			if l.worked > 0 {
 				less = min(l.worked, l.allow)
@@ -128,10 +135,10 @@ func share(wishes []wish, links map[string]int, limit int) (given, bool) {
 			most, mostInAll := float64(carries), 0.87*float64(limit)
 			if w.had >= to {
 				most, mostInAll = 1.15*most, float64(limit)
-				// A guess that is a little low must not take the last picture away. If it is really too much, the next
+				// A guess that was halved once must not take the last picture away, also when it just grew a little. If it is really too much, the next
 				// guess is lower still.
 				if to == lowLevel {
-					most = 2 * float64(carries)
+					most = 2.25 * float64(carries)
 				}
 			}
 			switch {

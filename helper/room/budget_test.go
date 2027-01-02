@@ -258,10 +258,30 @@ func TestSmallPictureDoesNotVanishOverAGuess(t *testing.T) {
 		had     level
 		carries int
 		want    level
-	}{{lowLevel, 1.8 * mega, lowLevel}, {lowLevel, 1.3 * mega, nothing}, {nothing, 1.8 * mega, nothing}} {
+	}{{lowLevel, 1.8 * mega, lowLevel}, {lowLevel, 1.4 * mega, lowLevel}, {lowLevel, 1.3 * mega, nothing}, {nothing, 1.8 * mega, nothing}} {
 		wishes := []wish{{viewer: "a", kind: screen, low: 3 * mega, high: 12 * mega, had: c.had}}
 		if got, _ := share(wishes, map[string]int{"a": c.carries}, 0); got.levels[0] != c.want {
 			t.Errorf("had %d and carries %d: got %d, not %d", c.had, c.carries, got.levels[0], c.want)
 		}
+	}
+}
+
+func TestLossOfTheLargeSizeIsNotBlamedOnTheSmallOne(t *testing.T) {
+	now := time.Now()
+	l := newLink(now)
+	l.allowed(now, 6*mega)
+	// The large size grew too big, so the viewer gets the small one since a moment ago.
+	now = now.Add(planGap)
+	l.allowed(now, 2*mega)
+	l.report(now, 0.3, 300*time.Millisecond)
+	if allow := l.allowed(now, 2*mega); allow != 2.5*mega {
+		t.Fatalf("the guess went from 5 Mbps to %d", allow)
+	}
+	// Loss later on is about the small one.
+	now = now.Add(settleTime + time.Second)
+	l.allowed(now, 2*mega)
+	l.report(now, 0.9, 300*time.Millisecond)
+	if allow := l.allowed(now, 2*mega); allow != 1*mega {
+		t.Fatalf("the guess went to %d", allow)
 	}
 }
