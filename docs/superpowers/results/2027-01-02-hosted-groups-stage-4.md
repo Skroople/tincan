@@ -21,6 +21,7 @@ Cameras and screen sharing in groups. Measured on 2 January 2027 on one Windows 
 - 480p was removed from the choices, at the user's wish. Who had chosen it gets 720p.
 - Lost packets are sent again only up to a fifth of what a viewer gets. Without this limit, a viewer with a full connection asked for so much again that the picture stood still for up to 12 s.
 - When a try of the large size fails, the viewer goes back to what worked before, and the large size stops at once.
+- In about one of four runs, a viewer with 4 Mbps had no picture for 3 to 15 s. Repeated runs with a trace showed four causes, which are fixed: losses of the large size counted against the small one; an old low guess or a single burst of loss could take away the small one; the long wait before the next try of the large size also held back the small one; and a complete picture that was lost in a full connection was asked for again only after 3 s. Afterwards eight runs of a minute each had no still picture over 1.3 s, and the voices still come through with 1 Mbps.
 
 ## Not tested
 
