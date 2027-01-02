@@ -14,8 +14,9 @@
     "check": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p server/tsconfig.json",
     "server": "wrangler dev -c server/wrangler.jsonc",
     "deploy": "wrangler deploy -c server/wrangler.jsonc",
+    "helper": "node scripts/helper.mjs",
     "sounds": "node scripts/sounds.mjs",
-    "dist": "electron-vite build && electron-builder --publish never"
+    "dist": "node scripts/helper.mjs --all && electron-vite build && electron-builder --publish never"
   },
   "dependencies": {
     "@fontsource-variable/instrument-sans": "^6.0.1",

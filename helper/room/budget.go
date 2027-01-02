@@ -1,0 +1,143 @@
+package room
+
+import "time"
+
+const (
+	startAllowed = 5_000_000
+	leastAllowed = 400_000
+	firstWait    = 5 * time.Second
+	longestWait  = 60 * time.Second
+	// A try that ends this soon after the last step up was one too many.
+	tryTime = 10 * time.Second
+	stepGap = 1500 * time.Millisecond
+	// After giving less, what waits on the way still arrives late for a moment.
+	settleTime = 3 * time.Second
+	// More than this lost, or this much slower than at best, means that the connection gets more than it carries.
+	lostTooMuch = 0.05
+	slowerBy    = 200 * time.Millisecond
+	bestFor     = 60 * time.Second
+)
+
+// link judges how much one viewer's connection carries. It gives more step by step while that goes well, and less at
+// once when it does not.
+type link struct {
+	allow    float64
+	short    bool // something did not fit last time
+	behind   bool
+	settled  time.Time
+	nextStep time.Time
+	lastStep time.Time
+	wait     time.Duration
+	best     time.Duration // the lowest delay lately
+	bestAt   time.Time
+}
+
+func newLink(now time.Time) *link {
+	return &link{allow: startAllowed, wait: firstWait, nextStep: now.Add(stepGap)}
+}
+
+// report takes what the viewer says about the last second. A delay of 0 is unknown.
+func (l *link) report(now time.Time, lost float64, delay time.Duration) {
+	if delay > 0 && (l.best == 0 || delay < l.best || now.Sub(l.bestAt) > bestFor) {
+		l.best, l.bestAt = delay, now
+	}
+	if lost > lostTooMuch || delay > l.best+slowerBy {
+		l.behind = true
+	}
+}
+
+// allowed returns the bits per second to stay under. `sending` is what the viewer got until now.
+func (l *link) allowed(now time.Time, sending int) int {
+	switch behind := l.behind; {
+	case behind && now.After(l.settled):
+		l.allow = max(0.7*min(l.allow, float64(sending)), leastAllowed)
+		if now.Sub(l.lastStep) < tryTime {
+			l.wait = min(2*l.wait, longestWait)
+		} else {
+			l.wait = firstWait
+		}
+		l.settled, l.nextStep = now.Add(settleTime), now.Add(l.wait)
+	case l.short && now.After(l.nextStep):
+		l.allow *= 1.5
+		l.lastStep, l.nextStep = now, now.Add(stepGap)
+	}
+	l.behind = false
+	return int(l.allow)
+}
+
+type kind int
+
+const (
+	sound kind = iota
+	screen
+	camera
+)
+
+type level int
+
+const (
+	nothing level = iota
+	lowLevel
+	highLevel
+)
+
+// wish is one picture or sound that a viewer could get. `low` and `high` are bits per second, and `high` is 0 when
+// there is only one size.
+type wish struct {
+	viewer    string
+	kind      kind
+	low, high int
+	had       level
+	out       *out
+}
+
+type given struct {
+	levels []level         // one for each wish
+	short  map[string]bool // viewers whose connection was too small for everything
+	bits   map[string]int
+}
+
+// share decides what everyone gets. `links` has what each connection carries, and a viewer who is not in it, the host's
+// own window, costs nothing. The result also says whether `limit` (0: none) took something away.
+func share(wishes []wish, links map[string]int, limit int) (given, bool) {
+	g := given{make([]level, len(wishes)), map[string]bool{}, map[string]int{}}
+	total, limited := 0, false
+	give := func(k kind, to level) {
+		for i, w := range wishes {
+			cost := w.low
+			if to == highLevel {
+				cost = w.high - w.low
+			}
+			if w.kind != k || g.levels[i] != to-1 || to == highLevel && w.high == 0 {
+				continue
+			}
+			carries, counts := links[w.viewer]
+			if !counts {
+				g.levels[i] = to
+				continue
+			}
+			// What someone already gets may cost a little more than what is new, or the size would change all the time.
+			used, all := float64(g.bits[w.viewer]+cost), float64(total+cost)
+			most, mostInAll := float64(carries), 0.87*float64(limit)
+			if w.had >= to {
+				most, mostInAll = 1.15*most, float64(limit)
+			}
+			switch {
+			case used > most:
+				g.short[w.viewer] = true
+			case limit > 0 && all > mostInAll:
+				limited = true
+			default:
+				g.levels[i] = to
+				g.bits[w.viewer] += cost
+				total += cost
+			}
+		}
+	}
+	give(sound, lowLevel)
+	give(screen, lowLevel)
+	give(camera, lowLevel)
+	give(screen, highLevel)
+	give(camera, highLevel)
+	return g, limited
+}

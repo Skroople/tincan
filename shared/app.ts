@@ -50,6 +50,20 @@ export interface Account { server: string; conversation: string; secret: string;
 
 export interface ScreenSource { id: string; name: string; kind: 'screen' | 'window'; thumbnail: string; icon: string | null }
 
+/** The program on the host's PC that passes on cameras and the shared screen of a group call. */
+export interface VideoCarrier {
+  /** Connects someone. `local` is for the window on this PC. Returns the answer to their offer. */
+  join(room: string, id: string, sdp: string, local: boolean): Promise<string>
+  /** Whose camera this person gets on each line. */
+  lines(room: string, id: string, lines: (string | null)[]): Promise<void>
+  screen(room: string, id: string | null): Promise<void>
+  leave(room: string, id: string): Promise<void>
+  close(room: string): Promise<void>
+  /** The most that all video together may upload. 0 for no limit. */
+  limit(mbps: number): Promise<void>
+  onLimited(run: (e: { room: string; limited: boolean }) => void): () => void
+}
+
 export type UpdateState = { state: 'none' } | { state: 'ready'; version: string } | { state: 'download'; version: string; url: string }
 
 export interface PlatformInfo {

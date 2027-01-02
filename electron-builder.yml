@@ -2,6 +2,7 @@ appId: com.skroople.tincan
 productName: Tincan
 artifactName: ${productName}-${version}-${os}-${arch}.${ext}
 files: [out/**, build/icon.png, package.json]
+extraResources: [{ from: 'helper/bin/${os}-${arch}', to: helper }]
 npmRebuild: false
 electronFuses:
   runAsNode: false

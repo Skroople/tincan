@@ -13,6 +13,7 @@ import { closeGroups, handleGroups } from './groups'
 import { cancelCapture, captureHotkey, isWayland, setHotkeys, startHotkeys, stopHotkeys } from './hotkeys'
 import { loadAccount, loadSettings, saveAccount, saveSettings } from './store'
 import { installUpdate, startUpdates } from './updates'
+import { VideoHelper, startVideoProgram } from './video'
 
 // A second profile on the same computer, used to test both sides of a conversation.
 const profile = process.env.TINCAN_PROFILE
@@ -33,6 +34,7 @@ let awake: number | null = null
 let shuttingDown = false
 let screenChoice: { id: string; sound: boolean } | null = null
 let lastSources: Electron.DesktopCapturerSource[] = []
+const video = new VideoHelper(startVideoProgram, (e) => window?.webContents.send('video:limited', e))
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
@@ -53,7 +55,7 @@ else {
     e.preventDefault()
     void askToQuit()
   })
-  app.on('will-quit', () => { stopHotkeys(); closeGroups() })
+  app.on('will-quit', () => { stopHotkeys(); closeGroups(); video.stop() })
   app.on('window-all-closed', () => { if (quitting) app.quit() })
   nativeTheme.themeSource = 'dark'
   void app.whenReady().then(start)
@@ -284,6 +286,12 @@ function handleCalls() {
   handle('window:attention', () => { if (!window?.isFocused()) window?.flashFrame(true) })
   handle('in-call', (active: boolean) => { inCall = active; stayAwake() })
   handle('carrying', (count: number) => { carrying = count; stayAwake() })
+  handle('video:join', (room: string, id: string, sdp: string, local: boolean) => video.join(room, id, sdp, local))
+  handle('video:lines', (room: string, id: string, lines: (string | null)[]) => video.lines(room, id, lines))
+  handle('video:screen', (room: string, id: string | null) => video.screen(room, id))
+  handle('video:leave', (room: string, id: string) => video.leave(room, id))
+  handle('video:close', (room: string) => video.close(room))
+  handle('video:limit', (mbps: number) => video.limit(mbps))
   handle('update:install', () => {
     if (!inCall && !carrying) quitting = true
     installUpdate(inCall || carrying > 0)
