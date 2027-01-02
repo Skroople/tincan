@@ -314,7 +314,7 @@ test('3,000 messages reach a new member in a few seconds, in messages that fit',
 test('a call message reaches the other PC, and a PC without calls ignores it', async () => {
   const net = new FakeNetwork()
   const [ada, can] = await group(net, ['Ada', 'Can'])
-  const nobody = { t: 'call' as const, people: [], lines: [null, null, null, null, null] }
+  const nobody = { t: 'call' as const, people: [], lines: [null, null, null, null, null], video: false }
   void ada.node.links.get(can.me)!.send(nobody)
   await can.say('hi')
   await have([ada, can], 'hi')

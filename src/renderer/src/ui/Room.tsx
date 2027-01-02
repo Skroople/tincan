@@ -1,4 +1,4 @@
-import { HeadphoneOff, Maximize, MicOff, MonitorUp } from 'lucide-react'
+import { HeadphoneOff, Maximize, MicOff, MonitorUp, Volume2 } from 'lucide-react'
 import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react'
 
 /** Turns a level in dB into 0 to 1, where normal speech is around the middle. */
@@ -45,9 +45,9 @@ export function People({ levels, ringing, many, children }: {
   return <div className="people" data-many={many} ref={box}>{children}</div>
 }
 
-export function Person({ name, side, note, away, camera, muted, deafened, sharing, id, hue, level }: {
+export function Person({ name, side, note, away, camera, muted, deafened, sharing, id, hue, level, you }: {
   /** In a group: who it is, their colour, and how loud they are in dB while they are in the call. */
-  id?: string; hue?: number; level?: (id: string) => number
+  id?: string; hue?: number; level?: (id: string) => number; you?: boolean
   name: string; side?: 'you' | 'them'; note?: string; away?: boolean; camera?: MediaStream | null; muted?: boolean; deafened?: boolean; sharing?: boolean
 }) {
   const tile = useRef<HTMLDivElement>(null)
@@ -55,7 +55,7 @@ export function Person({ name, side, note, away, camera, muted, deafened, sharin
   return (
     <div ref={tile} className={`tile person ${side ?? ''}`} data-away={away} data-camera={!!camera}
       style={id ? { '--own-hue': hue, viewTransitionName: `person-${id}` } as CSSProperties : undefined}>
-      {camera && <Picture stream={camera} mirrored={side === 'you'} />}
+      {camera && <Picture stream={camera} mirrored={you || side === 'you'} />}
       <div className="label">
         <strong title={name}>{name}</strong>
         <span className="status">
@@ -64,6 +64,22 @@ export function Person({ name, side, note, away, camera, muted, deafened, sharin
           {deafened ? <HeadphoneOff size={18} aria-label="Deafened" /> : muted ? <MicOff size={18} aria-label="Muted" /> : null}
         </span>
       </div>
+    </div>
+  )
+}
+
+/** Someone else's shared screen. `size` is what arrives of it. */
+export function Stage({ stream, name, size, volume, onVolume }: {
+  stream: MediaStream; name: string; size: { width: number; height: number; fps: number } | null; volume: number; onVolume(volume: number): void
+}) {
+  return (
+    <div className="tile stage">
+      <Picture stream={stream} whole />
+      <div className="caption">{name}'s screen <span className="note">{size?.width ? `${size.width} × ${size.height}, ${size.fps} fps` : 'Loading'}</span></div>
+      <label className="shared-volume over"><Volume2 size={18} aria-hidden="true" /><span className="hidden">Volume of shared sound</span>
+        <input type="range" min={0} max={4} step={0.05} value={volume} title={`Shared sound ${Math.round(volume * 100)}%`}
+          onChange={(e) => onVolume(Number(e.target.value))} />
+      </label>
     </div>
   )
 }

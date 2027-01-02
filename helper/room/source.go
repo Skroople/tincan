@@ -136,13 +136,14 @@ func (s *source) askKeyFrame(name string) {
 	_ = s.pc.WriteRTCP(request)
 }
 
-// show changes what the viewer gets. The size changes at the next key frame.
-func (o *out) show(from *source, want string) {
+// show changes what the viewer gets. The size changes at the next key frame, which would not get through a full
+// connection, so there the old size stops at once.
+func (o *out) show(from *source, want string, full bool) {
 	o.mu.Lock()
 	if o.from != from {
 		o.from, o.now = from, off
 	}
-	if o.want = want; want == off {
+	if o.want = want; want == off || full && o.now != want {
 		o.now = off
 	}
 	waiting := o.now != o.want

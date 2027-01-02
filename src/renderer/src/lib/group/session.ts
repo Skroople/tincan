@@ -1,21 +1,24 @@
-import type { Settings } from '../../../../../shared/app'
+import type { ScreenChoice, Settings } from '../../../../../shared/app'
 import type { GroupItem, GroupRecord } from '../../../../../shared/group'
 import {
   LastSeen, applyItems, emptyChat, newest, placeHue, toggled, unreadCount,
   type AnyFile, type Chat, type ChatSource, type Message, type MessageBody, type OpenItem, type Upload
 } from '../chat'
+import { openCamera, openScreen, screenProblem } from '../capture'
 import { randomId } from '../crypto'
 import { playEffect, setEffects } from '../effects'
 import { notify } from '../notify'
 import { Mic } from '../mic'
 import { carry, takeCall } from '../one-call'
+import { SharedSound } from '../shared-sound'
 import { Voices } from '../voices'
-import { initialVoice, isMuted, micOpen, type VoiceAction } from '../voice-state'
-import { GroupCall, type CallEnd, type GroupCallState } from './call'
+import { isMuted, micOpen, type VoiceAction } from '../voice-state'
+import { GroupCall, noCall, type CallEnd, type GroupCallState } from './call'
 import { GroupFiles, groupFile, type FileProgress } from './files'
 import { webRtc } from './link'
 import { openMeeting } from './meeting'
 import { GroupNode, type NodeState, type NodeTools } from './node'
+import { videoRtc } from './video-rtc'
 import { voiceRtc } from './voice-rtc'
 
 export interface GroupState extends NodeState {
@@ -27,10 +30,11 @@ export interface GroupState extends NodeState {
   notice: string | null
   autoHost: boolean
   call: GroupCallState
+  /** On the host's PC: the upload limit lowers the quality right now. */
+  limited: boolean
 }
 
 const PAGE = 100
-const noCall: GroupCallState = { phase: 'idle', people: [], possible: false, voice: initialVoice, joinedAt: null }
 const SHOWN = 300
 const FILE_PROBLEMS: Record<string, string> = {
   'too-big': 'Files in groups can be up to 2 GB.', 'no-space': 'This is larger than the space for group files.'
@@ -44,6 +48,8 @@ export class GroupSession implements ChatSource {
   private files: GroupFiles
   readonly call: GroupCall
   private voices = new Voices()
+  private sharedSound = new SharedSound()
+  private stopLimited: () => void
   private mic: Mic | null = null
   private myLevel = -100
   /** Set while this person is in the call. */
@@ -59,7 +65,7 @@ export class GroupSession implements ChatSource {
   private constructor(public record: GroupRecord, private settings: Settings, private tools: NodeTools) {
     this.state = {
       me: record.me, chat: emptyChat, loaded: false, uploads: [], files: {}, notice: null, autoHost: record.autoHost,
-      phase: record.removed ? 'removed' : 'offline', host: null, online: [], roster: record.roster, call: noCall
+      phase: record.removed ? 'removed' : 'offline', host: null, online: [], roster: record.roster, call: noCall, limited: false
     }
     this.last = new LastSeen(this.id, (tools.now ?? Date.now)() + record.clock)
     this.node = new GroupNode(record, tools, {
@@ -70,15 +76,19 @@ export class GroupSession implements ChatSource {
     this.files = new GroupFiles(this.node, tools.store, this.id,
       (id, progress) => this.set({ files: { ...this.state.files, [id]: progress } }))
     this.call = new GroupCall(this.node, {
-      rtc: voiceRtc, mic: () => this.openMic(), hear: (id, track, aloud) => this.voices.set(id, track, aloud)
+      rtc: voiceRtc, mic: () => this.openMic(), hear: (id, track, aloud) => this.voices.set(id, track, aloud),
+      video: { rtc: videoRtc, carrier: window.tincan.video, room: this.id }, screenSound: (stream) => this.sharedSound.play(stream)
     }, {
       state: (call) => this.callChanged(call),
       started: (by) => {
         playEffect('ring')
         if (this.settings.notifications) notify(this.id, this.name, `${this.nameOf(by)} started a call`)
       },
-      joined: () => playEffect('join'), left: () => playEffect('leave'), ended: (why) => this.callEnded(why)
+      joined: () => playEffect('join'), left: () => playEffect('leave'), ended: (why) => this.callEnded(why),
+      screenTaken: (by) => this.notice(`${this.nameOf(by)} is already sharing a screen.`),
+      videoFailed: () => this.notice('Video could not connect. You can still talk.')
     })
+    this.stopLimited = window.tincan.video.onLimited(({ room, limited }) => { if (room === this.id) this.set({ limited }) })
     setEffects(settings.effectsVolume, settings.speakerId)
     if (settings.micMode === 'push-to-talk') this.call.act({ a: 'push-to-talk', on: true })
   }
@@ -96,6 +106,7 @@ export class GroupSession implements ChatSource {
     window.removeEventListener('pagehide', this.close)
     clearTimeout(this.telling)
     this.call.close()
+    this.stopLimited()
     carry(this.id, 0)
     this.voices.close()
     this.node.close()
@@ -149,8 +160,9 @@ export class GroupSession implements ChatSource {
   }
 
   private callChanged(call: GroupCallState) {
-    const before = this.state.call.phase
+    const { phase: before, screen } = this.state.call
     this.set({ call })
+    if (call.screen?.by !== screen?.by && call.phase === 'in') playEffect(call.screen ? 'share-start' : 'share-stop')
     carry(this.id, this.call?.carrying ?? 0)
     if (!this.callOver && call.phase !== 'idle') {
       this.callHost = this.state.host ?? ''
@@ -190,7 +202,29 @@ export class GroupSession implements ChatSource {
     const { voice } = this.state.call
     this.mic?.allow(micOpen(voice))
     if (this.mic) this.mic.track.enabled = !isMuted(voice)
-    this.voices.route({ volume: this.settings.outputVolume, speakerId: this.settings.speakerId, deafened: voice.deafened })
+    const { outputVolume: volume, speakerId, sharedVolume: shared } = this.settings, { deafened } = voice
+    this.voices.route({ volume, speakerId, deafened })
+    this.sharedSound.route({ shared, volume, speakerId, deafened })
+  }
+
+  async toggleCamera() {
+    if (this.state.call.cameras[this.state.me]) return this.call.setCamera(null)
+    try {
+      const camera = await openCamera(this.settings.cameraId)
+      camera.getVideoTracks()[0].onended = () => this.call.setCamera(null)
+      this.call.setCamera(camera)
+    } catch {
+      this.notice('No camera could be opened. Another app may be using it.')
+    }
+  }
+  async shareScreen(sourceId: string, choice: ScreenChoice) {
+    try {
+      const screen = await openScreen(sourceId, choice)
+      screen.getVideoTracks()[0].onended = () => this.call.setScreen(null)
+      this.call.setScreen(screen, choice)
+    } catch {
+      this.notice(screenProblem(choice))
+    }
   }
 
   applySettings(settings: Settings) {

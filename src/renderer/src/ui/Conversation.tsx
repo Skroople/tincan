@@ -1,11 +1,11 @@
-import { MonitorUp, Phone, PhoneOff, Settings as Gear, Video, Volume2 } from 'lucide-react'
+import { MonitorUp, Phone, PhoneOff, Settings as Gear, Video } from 'lucide-react'
 import { useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { PlatformInfo, Settings, UpdateState } from '../../../../shared/app'
 import type { Session, SessionState } from '../lib/session'
 import { ChatPane } from './ChatPane'
 import { Clock, Control, VoiceControls } from './Controls'
 import { morph } from './motion'
-import { People, Person, Picture, colours } from './Room'
+import { People, Person, Stage, colours } from './Room'
 import { ScreenPicker } from './ScreenPicker'
 import { Frame } from './Start'
 import { Transfers } from './Transfers'
@@ -46,14 +46,7 @@ export function Conversation(props: Props) {
     <div className="app" data-layout={layout} style={colours(session.myHue, session.theirHue)}>
       <section className="room" aria-label="Call">
         {layout === 'screen' && peer.screen && (
-          <div className="tile stage">
-            <Picture stream={session.remote.screen} whole />
-            <div className="caption">{them}'s screen <span className="note">{stats?.width ? `${stats.width} × ${stats.height}, ${stats.fps} fps` : 'Loading'}</span></div>
-            <label className="shared-volume over"><Volume2 size={18} aria-hidden="true" /><span className="hidden">Volume of shared sound</span>
-              <input type="range" min={0} max={4} step={0.05} value={settings.sharedVolume} title={`Shared sound ${Math.round(settings.sharedVolume * 100)}%`}
-                onChange={(e) => props.onSettings({ sharedVolume: Number(e.target.value) })} />
-            </label>
-          </div>
+          <Stage stream={session.remote.screen} name={them} size={stats} volume={settings.sharedVolume} onVolume={(sharedVolume) => props.onSettings({ sharedVolume })} />
         )}
         <People levels={inCall ? session.levels : undefined} ringing={state.phase === 'ringing' || state.phase === 'calling'}>
           <Person side="you" name={settings.name} note={yourNote} camera={state.camera} sharing={!!state.screen}

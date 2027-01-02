@@ -430,7 +430,7 @@ export class GroupNode {
   private async received(from: string, link: Link, m: LinkMessage) {
     if (this.links.get(from) !== link) return
     // In order with the member list, which decides who counts.
-    if (m.t.startsWith('call')) return this.call?.message(from, m)
+    if (m.t.startsWith('call') || m.t.startsWith('video')) return this.call?.message(from, m)
     switch (m.t) {
       case 'roster': return this.applyRoster(m.roster)
       case 'online': {

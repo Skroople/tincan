@@ -3,6 +3,7 @@ import { DEFAULT_SETTINGS } from '../shared/app'
 import type { GroupCode } from '../shared/group'
 import { GroupSession } from '../src/renderer/src/lib/group/session'
 import { FakeNetwork } from './fake-network'
+import { FakeVideo } from './fake-video'
 import { PATIENCE, SERVER, person, until, wait, type Person } from './group-people'
 import { createGroup, joinGroup } from '../src/renderer/src/lib/group/node'
 
@@ -16,7 +17,7 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => saved.set(k, v), removeItem: (k: string) => saved.delete(k) })
   vi.stubGlobal('document', { hasFocus: () => false })
   vi.stubGlobal('Notification', class { constructor(title: string, o: { body: string }) { notes.push(`${title}: ${o.body}`) } })
-  vi.stubGlobal('window', Object.assign(new EventTarget(), { tincan: { askAttention: async () => {}, inCall: async () => {}, carrying: async () => {} } }))
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { tincan: { askAttention: async () => {}, inCall: async () => {}, carrying: async () => {}, video: new FakeVideo(() => true) } }))
 })
 const open: GroupSession[] = []
 afterEach(() => { for (const s of open.splice(0)) s.close() })

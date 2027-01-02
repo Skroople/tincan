@@ -3,6 +3,10 @@ package room
 import (
 	"testing"
 	"time"
+
+	"github.com/pion/rtcp"
+	"github.com/pion/rtp"
+	"github.com/pion/webrtc/v4"
 )
 
 const mega = 1_000_000
@@ -159,5 +163,97 @@ func TestSizeDoesNotFlicker(t *testing.T) {
 	}
 	if got, _ := share([]wish{screenFor("ada")}, map[string]int{"ada": 11 * mega}, 0); got.levels[0] != lowLevel {
 		t.Fatal("went up without room for it")
+	}
+}
+
+// What a viewer says in one second about two lines, with these delays.
+func heardDelays(t *testing.T, delays ...time.Duration) *link {
+	t.Helper()
+	m := &member{link: newLink(time.Now())}
+	m.link.best, m.link.bestAt = 8*time.Millisecond, time.Now()
+	for i, delay := range delays {
+		if i == len(delays)-1 {
+			m.heard.since = time.Now().Add(-time.Second)
+		}
+		(&Room{}).hear(m, []rtcp.ReceptionReport{{SSRC: uint32(i), LastSenderReport: clock32(time.Now().Add(-delay))}})
+	}
+	return m.link
+}
+
+func TestFullConnectionIsNoticedBeforePacketsAreLost(t *testing.T) {
+	if !heardDelays(t, 205*time.Millisecond, 190*time.Millisecond).behind {
+		t.Fatal("everything comes 180 ms later than at best, and nothing happened")
+	}
+}
+
+func TestOneLateReportIsNoFullConnection(t *testing.T) {
+	if heardDelays(t, 12*time.Millisecond, 450*time.Millisecond).behind {
+		t.Fatal("one late report made the picture small")
+	}
+}
+
+func TestFullConnectionGetsNoMoreOfTheLargeSize(t *testing.T) {
+	for _, full := range []bool{false, true} {
+		track, err := webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264}, "a", "b")
+		check(t, err)
+		from, now := &source{}, time.Now()
+		o := &out{track: track, from: from, want: large, now: large}
+		o.show(from, small, full)
+		o.write(from, large, &rtp.Packet{}, false, now)
+		if sent := !o.lastAt.IsZero(); sent == full {
+			t.Fatalf("full: %v, and the large size was still sent: %v", full, sent)
+		}
+		o.write(from, small, &rtp.Packet{}, true, now)
+		if o.now != small {
+			t.Fatalf("full: %v, and the small size did not start", full)
+		}
+	}
+}
+
+func TestHeavyLossCountsAtOnce(t *testing.T) {
+	for _, lost := range []uint32{2, 40} {
+		m := &member{link: newLink(time.Now())}
+		for _, report := range []rtcp.ReceptionReport{{SSRC: 1}, {SSRC: 1, LastSequenceNumber: 100, TotalLost: lost}} {
+			(&Room{}).hear(m, []rtcp.ReceptionReport{report})
+		}
+		if m.link.behind != (lost == 40) {
+			t.Fatalf("%d of 100 packets were lost in a moment, and behind is %v", lost, m.link.behind)
+		}
+	}
+}
+
+func TestFailedTryGoesBackToWhatWorked(t *testing.T) {
+	now := time.Now()
+	l := newLink(now)
+	l.short = true
+	l.allow = 9 * mega
+	now = now.Add(2 * stepGap)
+	l.allowed(now, 3*mega)
+	now = now.Add(time.Second)
+	l.report(now, 0.75, 300*time.Millisecond)
+	if allow := l.allowed(now, 12*mega); allow != 3*mega {
+		t.Fatalf("3 Mbps worked before the try, and the guess is %d", allow)
+	}
+}
+
+func TestOneBadMomentHalvesTheGuessAtMost(t *testing.T) {
+	now := time.Now()
+	l := newLink(now)
+	l.report(now, 0.9, 300*time.Millisecond)
+	if allow := l.allowed(now, 3*mega); allow != 1.5*mega {
+		t.Fatalf("the guess went from 3 Mbps to %d", allow)
+	}
+}
+
+func TestSmallPictureDoesNotVanishOverAGuess(t *testing.T) {
+	for _, c := range []struct {
+		had     level
+		carries int
+		want    level
+	}{{lowLevel, 1.8 * mega, lowLevel}, {lowLevel, 1.3 * mega, nothing}, {nothing, 1.8 * mega, nothing}} {
+		wishes := []wish{{viewer: "a", kind: screen, low: 3 * mega, high: 12 * mega, had: c.had}}
+		if got, _ := share(wishes, map[string]int{"a": c.carries}, 0); got.levels[0] != c.want {
+			t.Errorf("had %d and carries %d: got %d, not %d", c.had, c.carries, got.levels[0], c.want)
+		}
 	}
 }

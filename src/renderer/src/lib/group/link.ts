@@ -60,8 +60,11 @@ export function dropConnection(pc: RTCPeerConnection) {
   pc.close()
 }
 /** The description with all addresses, so that one message each way is enough. */
-export async function describe(pc: RTCPeerConnection) {
-  await pc.setLocalDescription()
+export async function describe(pc: RTCPeerConnection, change?: (sdp: string) => string) {
+  if (change) {
+    const { type, sdp } = await pc.createOffer()
+    await pc.setLocalDescription({ type, sdp: change(sdp!) })
+  } else await pc.setLocalDescription()
   await new Promise<void>((done) => {
     const check = () => { if (pc.iceGatheringState === 'complete') done() }
     pc.addEventListener('icegatheringstatechange', check)

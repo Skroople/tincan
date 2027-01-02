@@ -4,9 +4,14 @@ import type { GroupSession } from '../lib/group/session'
 import { CopyCode } from './CopyCode'
 import { Dialog } from './Dialog'
 import { fileSize } from './Messages'
+import { Choice } from './ScreenPicker'
 
-export function GroupSettings({ session, onLeave, onClose }: { session: GroupSession; onLeave(): Promise<void>; onClose(): void }) {
-  const { me, roster, phase, autoHost } = useSyncExternalStore(session.subscribe, () => session.state)
+const LIMITS: [number, string][] = [[0, 'No limit'], [10, '10'], [20, '20'], [50, '50'], [100, '100']]
+
+export function GroupSettings({ session, limit, onLimit, onLeave, onClose }: {
+  session: GroupSession; limit: number; onLimit(mbps: number): void; onLeave(): Promise<void>; onClose(): void
+}) {
+  const { me, roster, phase, autoHost, limited } = useSyncExternalStore(session.subscribe, () => session.state)
   const [removing, setRemoving] = useState<string | null>(null)
   const [leaving, setLeaving] = useState(false)
   const [stopping, setStopping] = useState(false)
@@ -52,6 +57,12 @@ export function GroupSettings({ session, onLeave, onClose }: { session: GroupSes
           <h2>Invite code</h2>
           <p>People can join with it while you are hosting.</p>
           <CopyCode code={code} />
+        </section>
+      )}
+      {phase === 'hosting' && (
+        <section>
+          <Choice label="Most upload for video, in Mbps" value={limit} options={LIMITS} onChange={onLimit} />
+          <p>{limited ? 'Your limit is lowering the picture quality.' : 'Video from the others goes through this computer.'}</p>
         </section>
       )}
       <section>

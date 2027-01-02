@@ -5,6 +5,7 @@ import {
   type Chat, type ChatSource, type Message, type MessageBody, type SavedFile, type Upload
 } from './chat'
 import { Call, type CallSignal, type CallStats, type EndReason, type PeerState, type Phase } from './call'
+import { openCamera, openScreen, screenProblem } from './capture'
 import { Connection, type Put } from './connection'
 import { decryptJson, deriveKeys, encryptJson, itemContext, randomId } from './crypto'
 import { playEffect, setEffects, stopLoop } from './effects'
@@ -12,6 +13,7 @@ import { DirectTransfer, FileStore, fitsOnServer, type FileSignal, type Transfer
 import { takeCall } from './one-call'
 import { Mic, type MicLevel } from './mic'
 import { notify } from './notify'
+import { SharedSound } from './shared-sound'
 import { initialVoice, isMuted, micOpen, voice, type VoiceAction, type VoiceState } from './voice-state'
 
 export interface SessionState {
@@ -40,22 +42,6 @@ const END_NOTICES: Partial<Record<EndReason, string>> = {
 }
 const ICE_FALLBACK: RTCIceServer[] = [{ urls: 'stun:stun.cloudflare.com:3478' }]
 
-/**
- * Measured on Windows with a 200 Hz monitor: getDisplayMedia stays at 50 fps however much is requested, while
- * Electron's older call gives 60 when asked for 120. So the picture comes from there and the sound stays.
- */
-async function smootherVideo(screen: MediaStream, sourceId: string, { height }: ScreenChoice) {
-  if ((await window.tincan.platform()).os !== 'windows') return
-  const mandatory = {
-    chromeMediaSource: 'desktop', chromeMediaSourceId: sourceId, maxFrameRate: 120, minFrameRate: 120,
-    maxWidth: Math.ceil((height * 16) / 9), maxHeight: height
-  }
-  const faster = await navigator.mediaDevices.getUserMedia({ video: { mandatory } as MediaTrackConstraints }).catch(() => null)
-  if (!faster) return
-  for (const track of screen.getVideoTracks()) { track.stop(); screen.removeTrack(track) }
-  screen.addTrack(faster.getVideoTracks()[0])
-}
-
 /** Everything behind the main screen: chat, files and the call. The UI reads `state` and calls methods. */
 export class Session implements ChatSource {
   state: SessionState
@@ -72,8 +58,9 @@ export class Session implements ChatSource {
   private outboxKey: string
   private last: LastSeen
   readonly id = 'two'
-  private output = { voice: new Audio(), sound: new Audio() }
-  private playback: { shared: GainNode; stop(): void } | null = null
+  private output = new Audio()
+  private sharedSound = new SharedSound()
+  private stopEar: (() => void) | null = null
 
   private constructor(
     account: Account, private key: CryptoKey, me: MemberId, private settings: Settings
@@ -367,16 +354,9 @@ export class Session implements ChatSource {
   private hear() {
     const { voice: theirVoice, screenSound } = this.call.remote
     const context = new AudioContext()
-    const shared = context.createGain()
-    const boosted = context.createMediaStreamDestination()
-    context.createMediaStreamSource(screenSound).connect(shared).connect(boosted)
-    // Chromium delivers a remote track to Web Audio only while some element also plays it.
-    const pull = new Audio()
-    pull.muted = true
-    pull.srcObject = screenSound
-    this.output.voice.srcObject = theirVoice
-    this.output.sound.srcObject = boosted.stream
-    for (const audio of [pull, this.output.voice, this.output.sound]) void audio.play().catch(() => {})
+    this.output.srcObject = theirVoice
+    void this.output.play().catch(() => {})
+    this.sharedSound.play(screenSound)
 
     const analyser = context.createAnalyser()
     analyser.fftSize = 1024
@@ -387,26 +367,26 @@ export class Session implements ChatSource {
       const level = Math.sqrt(samples.reduce((sum, s) => sum + s * s, 0) / samples.length)
       this.levels.theirs = level > 0 ? 20 * Math.log10(level) : -100
     }, 50)
-    this.playback = { shared, stop: () => { clearInterval(timer); pull.srcObject = null; void context.close() } }
+    this.stopEar = () => { clearInterval(timer); void context.close() }
     this.routeSound()
   }
 
   private routeSound() {
-    if (this.playback) this.playback.shared.gain.value = this.settings.sharedVolume
-    for (const audio of [this.output.voice, this.output.sound]) {
-      audio.volume = this.settings.outputVolume
-      audio.muted = this.state.voice.deafened
-      void audio.setSinkId(this.settings.speakerId).catch(() => audio.setSinkId(''))
-    }
+    const { outputVolume, sharedVolume, speakerId } = this.settings, { deafened } = this.state.voice
+    this.sharedSound.route({ shared: sharedVolume, volume: outputVolume, speakerId, deafened })
+    this.output.volume = outputVolume
+    this.output.muted = deafened
+    void this.output.setSinkId(speakerId).catch(() => this.output.setSinkId(''))
   }
 
   private stopMedia() {
     this.mic?.stop()
     this.mic = null
-    this.playback?.stop()
-    this.playback = null
+    this.stopEar?.()
+    this.stopEar = null
+    this.sharedSound.play(null)
     this.levels.mine = this.levels.theirs = -100
-    this.output.voice.srcObject = this.output.sound.srcObject = null
+    this.output.srcObject = null
     for (const stream of [this.state.camera, this.state.screen]) stream?.getTracks().forEach((t) => t.stop())
     this.set({ camera: null, screen: null, peer: QUIET_PEER, stats: null, startedAt: null })
   }
@@ -445,12 +425,7 @@ export class Session implements ChatSource {
   async toggleCamera() {
     if (this.state.camera) return this.stopCamera()
     try {
-      const camera = await navigator.mediaDevices.getUserMedia({
-        video: {
-          deviceId: this.settings.cameraId ? { ideal: this.settings.cameraId } : undefined,
-          width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 }
-        }
-      })
+      const camera = await openCamera(this.settings.cameraId)
       if (this.state.phase === 'idle') return camera.getTracks().forEach((t) => t.stop())
       camera.getVideoTracks()[0].onended = () => void this.stopCamera()
       this.set({ camera })
@@ -468,18 +443,8 @@ export class Session implements ChatSource {
   }
 
   async shareScreen(sourceId: string, choice: ScreenChoice) {
-    await window.tincan.chooseScreen(sourceId, choice.sound)
     try {
-      const screen = await navigator.mediaDevices.getDisplayMedia({
-        video: {
-          width: { max: Math.ceil((choice.height * 16) / 9) }, height: { max: choice.height }, frameRate: { ideal: choice.fps, max: choice.fps }
-        },
-        // Leaves out the call itself, so they do not hear their own voice come back.
-        audio: choice.sound && {
-          restrictOwnAudio: true, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2
-        } as MediaTrackConstraints
-      })
-      if (choice.fps === 60) await smootherVideo(screen, sourceId, choice)
+      const screen = await openScreen(sourceId, choice)
       if (this.state.phase === 'idle') return screen.getTracks().forEach((t) => t.stop())
       this.state.screen?.getTracks().forEach((t) => t.stop())
       screen.getVideoTracks()[0].onended = () => void this.stopScreen()
@@ -488,9 +453,7 @@ export class Session implements ChatSource {
       this.tellPeer()
       playEffect('share-start')
     } catch {
-      this.notice(choice.sound
-        ? 'Screen sharing could not start. Try again without sound.'
-        : 'Screen sharing could not start. Check that Tincan is allowed to record the screen.')
+      this.notice(screenProblem(choice))
     }
   }
   async stopScreen() {

@@ -2,8 +2,8 @@ import { Headphones, HeadphoneOff, Mic, MicOff } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { VoiceAction, VoiceState } from '../lib/voice-state'
 
-export function Control({ label, on, off, onClick, children }: { label: string; on?: boolean; off?: boolean; onClick(): void; children: ReactNode }) {
-  return <button className="control" data-on={on} data-off={off} aria-label={label} title={label} onClick={onClick}>{children}</button>
+export function Control({ label, on, off, disabled, onClick, children }: { label: string; on?: boolean; off?: boolean; disabled?: boolean; onClick(): void; children: ReactNode }) {
+  return <button className="control" data-on={on} data-off={off} disabled={disabled} aria-label={label} title={label} onClick={onClick}>{children}</button>
 }
 
 export function VoiceControls({ voice, act }: { voice: VoiceState; act(action: VoiceAction): void }) {

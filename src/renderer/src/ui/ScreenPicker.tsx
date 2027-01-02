@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react'
 import { SCREEN_HEIGHTS, type ScreenChoice, type ScreenSource } from '../../../../shared/app'
 import { Dialog } from './Dialog'
 
-export function ScreenPicker({ choice, hasSound, onShare, onClose }: {
-  choice: ScreenChoice; hasSound: boolean; onShare(id: string, choice: ScreenChoice): void; onClose(): void
+export function ScreenPicker({ choice, hasSound, cost, onShare, onClose }: {
+  choice: ScreenChoice; hasSound: boolean;
+  /** What this choice means for the host of a group. */
+  cost?(choice: ScreenChoice): string | null; onShare(id: string, choice: ScreenChoice): void; onClose(): void
 }) {
   const [sources, setSources] = useState<ScreenSource[] | null>(null)
   const [picked, setPicked] = useState('')
@@ -36,6 +38,7 @@ export function ScreenPicker({ choice, hasSound, onShare, onClose }: {
           </label>
           <button className="main" disabled={!picked}>Share</button>
         </div>
+        {cost?.(want) && <p className="note">{cost(want)}</p>}
         {want.height === 2160 && <p className="note">2160p needs a fast upload, about 25 to 40 Mbps. Quality drops by itself if yours is slower.</p>}
       </form>
     </Dialog>

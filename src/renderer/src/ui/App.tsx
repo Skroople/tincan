@@ -104,7 +104,8 @@ export function App() {
         <Start first={adding ?? 'choose'} name={settings.name} hue={settings.hue} two={!!two} groups={groups} onProfile={change} onEnter={enter}
           onGroup={addGroup} onOpen={show} onLeaveGroup={leaveGroup} onAdding={setAdding} onBack={chat && (() => morph(() => setAdding(null)))} />
       ) : group ? (
-        <Group key={group.id} session={group} talkKey={settings.hotkeys.talk?.label} menu={menu} update={update} onSettings={() => setDialog('settings')} onLeave={() => leaveGroup(group)} />
+        <Group key={group.id} session={group} settings={settings} platform={platform} menu={menu} update={update}
+          onSettings={change} onOpenSettings={() => setDialog('settings')} onLeave={() => leaveGroup(group)} />
       ) : (
         <Conversation session={two!} settings={settings} platform={platform} menu={menu} update={update}
           onSettings={change} onOpenSettings={() => setDialog('settings')} onLeave={leaveTwo} />
@@ -115,7 +116,7 @@ export function App() {
             onLeave: leaveTwo, invite: async () => { const a = await window.tincan.loadAccount(); return a ? encodeInvite(a) : '' }
           }} />
       )}
-      {dialog === 'group' && group && <GroupSettings session={group} onLeave={() => leaveGroup(group)} onClose={() => setDialog(null)} />}
+      {dialog === 'group' && group && <GroupSettings session={group} limit={settings.videoLimit} onLimit={(videoLimit) => change({ videoLimit })} onLeave={() => leaveGroup(group)} onClose={() => setDialog(null)} />}
     </>
   )
 }

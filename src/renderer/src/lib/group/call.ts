@@ -1,7 +1,9 @@
 import { initialVoice, isMuted, voice, type VoiceAction, type VoiceState } from '../voice-state'
-import { LINES, assignLines, readCallMessage, type CallMessage, type InCall } from './call-messages'
+import type { ScreenChoice, VideoCarrier } from '../../../../../shared/app'
+import { LINES, assignLines, readCallMessage, type CallMessage, type Flags, type InCall } from './call-messages'
 import type { Link } from './link'
 import type { GroupNode } from './node'
+import { Answer, CallVideo, type VideoRtc, type VideoStatus } from './video'
 
 /** One person's voice connection. On the host's side line 0 brings the guest's voice. On the guest's side every line brings one. */
 export interface VoiceLink {
@@ -24,6 +26,14 @@ export interface GroupCallState {
   possible: boolean
   voice: VoiceState
   joinedAt: number | null
+  /** 'none': the host runs an older Tincan, which carries voices only. */
+  video: 'none' | VideoStatus
+  /** The cameras that are on, also this person's own. */
+  cameras: Record<string, MediaStream>
+  screen: { by: string; stream: MediaStream } | null
+}
+export const noCall: GroupCallState = {
+  phase: 'idle', people: [], possible: false, voice: initialVoice, joinedAt: null, video: 'none', cameras: {}, screen: null
 }
 export interface GroupCallTools {
   rtc: VoiceRtc
@@ -31,9 +41,14 @@ export interface GroupCallTools {
   mic(): Promise<{ track: MediaStreamTrack; stop(): void } | null>
   /** Plays this person's voice, or stops with null. On the host's PC also while they are not in the call, silently. */
   hear(id: string, track: MediaStreamTrack | null, aloud: boolean): void
+  /** `room` names this group for the program on the host's PC that passes video on. */
+  video?: { rtc: VideoRtc; carrier: VideoCarrier; room: string }
+  /** Plays the sound of someone else's shared screen, or stops with null. */
+  screenSound?(stream: MediaStream | null): void
   now?: () => number
   /** How long to try to come back, in ms. */
   comeBack?: number
+  videoRetry?: number
 }
 export interface GroupCallEvents {
   state(s: GroupCallState): void
@@ -42,34 +57,49 @@ export interface GroupCallEvents {
   joined(id: string): void
   left(id: string): void
   ended(why: CallEnd): void
+  /** This person's sharing stopped, because someone else was first. */
+  screenTaken(by: string): void
+  /** Video does not connect. This person's camera and screen went off, and the voices go on. */
+  videoFailed(): void
 }
 export type CallEnd = 'left' | 'host-gone' | 'failed'
 
 const COME_BACK_MS = 20_000
-const ANSWER_MS = 10_000
 const RETRY_MS = 1000
 
 /** Someone in the call, as the host sees them. The host's own seat has no connection. */
-interface Seat { muted: boolean; deafened: boolean; link: VoiceLink | null; lines: (string | null)[]; sent: (MediaStreamTrack | null)[] }
+interface Seat extends Flags { link: VoiceLink | null; lines: (string | null)[]; sent: (MediaStreamTrack | null)[] }
+const same = (a: Flags, b: Flags) => a.muted === b.muted && a.deafened === b.deafened && a.camera === b.camera && a.screen === b.screen
+const stop = (stream: MediaStream | null) => stream?.getTracks().forEach((t) => t.stop())
 
 /**
  * One group's call on this PC. The host gives every guest a voice connection with a line for each other person and
  * puts their voices on it, also while the host is not in the call. A guest hears what the lines bring.
  */
 export class GroupCall {
-  state: GroupCallState = { phase: 'idle', people: [], possible: false, voice: initialVoice, joinedAt: null }
+  state = noCall
   private closed = false
   private mic: { track: MediaStreamTrack; stop(): void } | null = null
   private heard = new Map<string, { track: MediaStreamTrack; aloud: boolean }>()
   /** Changes when this person leaves the call, so that what started before then stops. */
   private stay = 0
   private micReady = false
+  private video: CallVideo | undefined
+  private camera: MediaStream | null = null
+  private screen: MediaStream | null = null
+  private choice: ScreenChoice = { height: 1080, fps: 30, sound: false }
+  /** The pictures that were on at the last look. */
+  private showing = new Set<string>()
+  private playing: MediaStream | null = null
 
   // As the host.
   private hosting = false
   private seats = new Map<string, Seat>()
   /** The latest request of each guest. */
   private asking = new Map<string, number>()
+  /** What the video program knows: whose camera goes to each person, and who shares a screen. */
+  private carried = new Map<string, string>()
+  private carriedScreen: string | null = null
 
   // As a guest.
   /** The connection on which the host said that it knows calls. */
@@ -79,14 +109,25 @@ export class GroupCall {
   private lines: (string | null)[] = []
   private tries = 0
   private trying = false
-  private answer: { n: number; done(sdp: string): void; fail(): void } | null = null
+  private answer = new Answer()
+  private videoAnswer = new Answer()
+  /** The host passes video on. */
+  private hostVideo = false
+  /** What the host was told last. */
+  private said: Flags | null = null
   private giveUp: ReturnType<typeof setTimeout> | undefined
   private retry: ReturnType<typeof setTimeout> | undefined
 
   constructor(private node: GroupNode, private tools: GroupCallTools, private events: GroupCallEvents) {
     this.hosting = node.state.phase === 'hosting'
-    this.state.possible = this.hosting
+    this.state = { ...noCall, possible: this.hosting }
     node.call = this
+    const { video } = tools
+    if (video) {
+      this.video = new CallVideo(video.rtc, (n, sdp) => this.hosting
+        ? video.carrier.join(video.room, this.me, sdp, true)
+        : this.videoAnswer.wait(n, () => this.hostLink?.send({ t: 'video-join', n, sdp })), () => this.videoChanged(), tools.videoRetry)
+    }
     this.links()
   }
 
@@ -103,7 +144,7 @@ export class GroupCall {
     this.mic = mic
     this.micReady = true
     if (!this.hosting) return this.follow()
-    this.seats.set(this.me, { ...this.flags, link: null, lines: [], sent: [] })
+    this.seats.set(this.me, { ...this.flags, link: null, lines: Array(LINES).fill(null), sent: [] })
     this.set({ phase: 'in', joinedAt: this.now() })
     this.share()
   }
@@ -111,14 +152,25 @@ export class GroupCall {
   leave() { this.end('left') }
 
   act(action: VoiceAction) {
-    const before = this.flags
     this.set({ voice: voice(this.state.voice, action) })
-    const { muted, deafened } = this.flags
-    if (this.state.phase !== 'in' || (muted === before.muted && deafened === before.deafened)) return
-    const seat = this.seats.get(this.me)
-    if (seat) { Object.assign(seat, this.flags); this.share() }
-    else this.tell({ t: 'call-state', ...this.flags })
+    this.announce()
   }
+
+  /** The call stops the stream when it is over, also at once when there is no video. */
+  setCamera(stream: MediaStream | null) {
+    stop(this.camera)
+    this.camera = stream
+    this.see()
+  }
+  setScreen(stream: MediaStream | null, choice = this.choice) {
+    stop(this.screen)
+    this.screen = stream
+    this.choice = choice
+    this.see()
+  }
+
+  /** The size of the shared screen as it arrives. */
+  async measure() { return (await this.video?.link?.measure()) ?? null }
 
   close() {
     this.end('left')
@@ -159,14 +211,18 @@ export class GroupCall {
     if (!m || this.closed) return
     if (this.hosting) return this.fromGuest(from, m)
     if (from !== this.node.state.host) return
-    if (m.t === 'call-joined' && m.n === this.answer?.n) this.answer.done(m.sdp)
+    if (m.t === 'call-joined') this.answer.got(m.n, m.sdp)
+    if (m.t === 'video-joined') this.videoAnswer.got(m.n, m.sdp)
+    if (m.t === 'video-no') this.videoAnswer.got(m.n, null)
     if (m.t !== 'call') return
     const link = this.hostLink!, first = this.told !== link
     this.told = link
     this.lines = m.lines
+    this.hostVideo = m.video
     this.set({ possible: true })
     this.show(m.people, first)
     this.settle()
+    this.see()
   }
 
   // ---- as the host ----
@@ -179,12 +235,45 @@ export class GroupCall {
       this.unseat(from)
       this.share()
     } else if (m.t === 'call-state' && seat) {
-      Object.assign(seat, { muted: m.muted, deafened: m.deafened })
+      this.grant(from, m)
       this.share()
-    }
+    } else if (m.t === 'video-join') void this.seatVideo(from, m)
   }
 
-  private async seatGuest(id: string, { n, sdp, muted, deafened }: CallMessage & { t: 'call-join' }) {
+  /** Only one person can share a screen. */
+  private grant(id: string, { muted, deafened, camera, screen }: Flags) {
+    const taken = [...this.seats].some(([other, seat]) => other !== id && seat.screen)
+    Object.assign(this.seats.get(id)!, { muted, deafened, camera, screen: screen && !taken })
+  }
+
+  private async seatVideo(id: string, { n, sdp }: { n: number; sdp: string }) {
+    const seat = this.seats.get(id), { video } = this.tools
+    const answer = seat && video ? await video.carrier.join(video.room, id, sdp, false).catch((e) => { console.warn('group video', e); return null }) : null
+    if (!this.seats.has(id) && video && answer) void video.carrier.leave(video.room, id)
+    void this.node.links.get(id)?.send(answer ? { t: 'video-joined', n, sdp: answer } : { t: 'video-no', n }).catch(() => {})
+  }
+
+  /** Tells the video program who gets whose camera, and who shares a screen. */
+  private carry() {
+    const { video } = this.tools
+    if (!video) return
+    const { carrier, room } = video
+    if (!this.seats.size) {
+      if (this.carried.size) void carrier.close(room)
+      this.carried.clear()
+      this.carriedScreen = null
+      return
+    }
+    for (const id of [...this.carried.keys()]) if (!this.seats.has(id)) { this.carried.delete(id); void carrier.leave(room, id) }
+    for (const [id, { lines }] of this.seats) {
+      const key = lines.join()
+      if (this.carried.get(id) !== key) { this.carried.set(id, key); void carrier.lines(room, id, lines) }
+    }
+    const screen = [...this.seats].find(([, seat]) => seat.screen)?.[0] ?? null
+    if (screen !== this.carriedScreen) void carrier.screen(room, (this.carriedScreen = screen))
+  }
+
+  private async seatGuest(id: string, { n, sdp, ...flags }: CallMessage & { t: 'call-join' }) {
     this.asking.set(id, n)
     const { sdp: answer, link } = await this.tools.rtc.answer(sdp)
     // They left, asked again or lost the connection meanwhile.
@@ -193,7 +282,7 @@ export class GroupCall {
     this.seats.get(id)?.link?.close()
     const none = Array(LINES).fill(null)
     // Someone who comes back keeps their place.
-    this.seats.set(id, { muted, deafened, link, lines: none, sent: [...none] })
+    this.seats.set(id, { muted: flags.muted, deafened: flags.deafened, camera: false, screen: false, link, lines: none, sent: [...none] })
     link.lost(() => {
       if (this.seats.get(id)?.link !== link) return
       this.unseat(id)
@@ -211,6 +300,7 @@ export class GroupCall {
   private clearSeats() {
     this.asking.clear()
     for (const id of [...this.seats.keys()]) this.unseat(id)
+    this.carry()
     this.hearOnly(new Map())
   }
 
@@ -219,20 +309,22 @@ export class GroupCall {
     const voiceOf = (id: string | null) => (!id ? null : id === this.me ? this.mic?.track ?? null : this.seats.get(id)!.link!.incoming[0])
     const ids = [...this.seats.keys()]
     for (const [id, seat] of this.seats) {
-      if (!seat.link) continue
       seat.lines = assignLines(seat.lines, ids.filter((x) => x !== id))
+      if (!seat.link) continue
       seat.lines.forEach((other, n) => {
         const track = voiceOf(other)
         if (seat.sent[n] !== track) seat.link!.send(n, (seat.sent[n] = track))
       })
     }
-    const people = [...this.seats].map(([id, { muted, deafened }]) => ({ id, muted, deafened }))
+    this.carry()
+    const people = [...this.seats].map(([id, { muted, deafened, camera, screen }]) => ({ id, muted, deafened, camera, screen }))
     for (const [id, link] of this.node.links) {
-      void link.send({ t: 'call', people, lines: this.seats.get(id)?.lines ?? Array(LINES).fill(null) }).catch(() => {})
+      void link.send({ t: 'call', people, lines: this.seats.get(id)?.lines ?? Array(LINES).fill(null), video: !!this.tools.video }).catch(() => {})
     }
     const aloud = this.state.phase === 'in'
     this.hearOnly(new Map(ids.filter((id) => id !== this.me).map((id) => [id, { track: voiceOf(id)!, aloud }])))
     this.show(people, false)
+    this.see()
   }
 
   // ---- as a guest ----
@@ -262,12 +354,8 @@ export class GroupCall {
       offer = await this.tools.rtc.offer(this.mic?.track ?? null)
       if (n !== this.tries) return offer.cancel()
       const { sdp } = offer
-      const answer = await new Promise<string>((done, fail) => {
-        const late = setTimeout(() => fail(new Error('no answer')), ANSWER_MS)
-        const stop = (then: () => void) => { clearTimeout(late); this.answer = null; then() }
-        this.answer = { n, done: (sdp) => stop(() => done(sdp)), fail: () => stop(() => fail(new Error('stopped'))) }
-        link.send({ t: 'call-join', n, sdp, ...this.flags }).catch(fail)
-      })
+      const said = (this.said = { ...this.flags, camera: false, screen: false })
+      const answer = await this.answer.wait(n, () => link.send({ t: 'call-join', n, sdp, ...said }))
       const voice = await offer.accept(answer)
       if (n !== this.tries) return voice.close()
       this.link = voice
@@ -278,6 +366,7 @@ export class GroupCall {
         this.follow()
       })
       this.settle()
+      this.see()
     } catch {
       offer?.cancel()
       if (n !== this.tries) return
@@ -289,13 +378,10 @@ export class GroupCall {
 
   /** In the call once the voice connection stands and the host lists this person. */
   private settle() {
-    const mine = this.state.people.find((p) => p.id === this.me)
-    if (!this.link || !mine) return
+    if (!this.link || !this.state.people.some((p) => p.id === this.me)) return
     if (this.state.phase !== 'in') {
       clearTimeout(this.giveUp)
       this.set({ phase: 'in', joinedAt: this.state.joinedAt ?? this.now() })
-      const { muted, deafened } = this.flags
-      if (mine.muted !== muted || mine.deafened !== deafened) this.tell({ t: 'call-state', muted, deafened })
     }
     const { incoming } = this.link
     this.hearOnly(new Map(this.lines.flatMap((id, n) => (id ? [[id, { track: incoming[n], aloud: true }]] : []))))
@@ -307,13 +393,14 @@ export class GroupCall {
     if (this.state.phase === 'reconnecting') return
     this.set({ phase: 'reconnecting' })
     this.giveUp = setTimeout(() => this.end('failed'), this.tools.comeBack ?? COME_BACK_MS)
+    this.see()
   }
 
   private stopVoice() {
     this.tries++
     this.trying = false
     clearTimeout(this.retry)
-    this.answer?.fail()
+    this.answer.stop()
     const { link } = this
     this.link = null
     link?.close()
@@ -324,9 +411,24 @@ export class GroupCall {
 
   private get me() { return this.node.me }
   private now() { return (this.tools.now ?? Date.now)() }
-  private get flags() {
-    const { voice: v, phase } = this.state
-    return { muted: isMuted(v) || (phase !== 'idle' && this.micReady && !this.mic), deafened: v.deafened }
+  /** A picture counts as on once it can reach the others. */
+  private get flags(): Flags {
+    const { voice: v, phase } = this.state, video = this.video?.status === 'on'
+    return {
+      muted: isMuted(v) || (phase !== 'idle' && this.micReady && !this.mic), deafened: v.deafened,
+      camera: video && !!this.camera, screen: video && !!this.screen
+    }
+  }
+  /** Tells the others when something about this person changed. */
+  private announce() {
+    const { flags } = this, seat = this.seats.get(this.me), before = seat ?? this.said
+    if (this.state.phase !== 'in' || !before || same(flags, before)) return
+    if (seat) {
+      this.grant(this.me, flags)
+      return this.share()
+    }
+    this.said = flags
+    this.tell({ t: 'call-state', ...flags })
   }
   private set(change: Partial<GroupCallState>) {
     this.state = { ...this.state, ...change }
@@ -367,6 +469,58 @@ export class GroupCall {
     this.callHost = null
     this.set({ phase: 'idle', joinedAt: null, people: why === 'host-gone' ? [] : this.state.people.filter((p) => p.id !== this.me) })
     if (this.seats.delete(this.me)) this.share()
+    this.see()
     this.events.ended(why)
+  }
+
+  // ---- pictures ----
+
+  private videoChanged() {
+    if (this.video!.status === 'failed') {
+      stop(this.camera)
+      stop(this.screen)
+      this.camera = this.screen = null
+      this.events.videoFailed()
+    }
+    this.see()
+  }
+
+  /** After every change: connects once there is something to see, sends this person's pictures and shows the others'. */
+  private see() {
+    const { people, phase } = this.state, { me, video } = this
+    const passed = this.hosting ? !!video : !!this.told && this.hostVideo
+    if (!video || !passed || phase === 'idle') {
+      stop(this.camera)
+      stop(this.screen)
+      this.camera = this.screen = null
+    }
+    const others = people.filter((p) => p.id !== me), taken = others.find((p) => p.screen)
+    if (this.screen && taken) {
+      stop(this.screen)
+      this.screen = null
+      this.events.screenTaken(taken.id)
+    }
+    const now = new Set(others.flatMap((p) => [...(p.camera ? [`camera ${p.id}`] : []), ...(p.screen ? [`screen ${p.id}`] : [])]))
+    if (this.camera) now.add(`camera ${me}`)
+    if (this.screen) now.add(`screen ${me}`)
+    if (video && (phase !== 'in' || !passed)) {
+      this.videoAnswer.stop()
+      video.close()
+    } else if (video) {
+      if ([...now].some((x) => !this.showing.has(x))) video.again()
+      if (now.size) video.open()
+    }
+    this.showing = now
+
+    const on = others.filter((p) => p.camera).length + (this.camera ? 1 : 0)
+    video?.send({ camera: this.camera, cameraLarge: on <= 2 && !this.screen && !taken, screen: this.screen, choice: this.choice })
+    const link = phase === 'in' ? video?.link : null, lines = this.seats.get(me)?.lines ?? this.lines
+    const cameras: Record<string, MediaStream> = this.camera ? { [me]: this.camera } : {}
+    if (link) for (const { id, camera } of others) if (camera && lines.includes(id)) cameras[id] = link.cameras[lines.indexOf(id)]
+    const screen = this.screen ? { by: me, stream: this.screen } : taken && link ? { by: taken.id, stream: link.screen } : null
+    this.set({ video: passed ? video?.status ?? 'none' : 'none', cameras, screen })
+    const sound = screen && screen.by !== me ? screen.stream : null
+    if (sound !== this.playing) this.tools.screenSound?.((this.playing = sound))
+    this.announce()
   }
 }

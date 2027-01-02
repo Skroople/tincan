@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"regexp"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -75,6 +77,11 @@ func join(t *testing.T, r *Room, id string) *person {
 	<-gathered
 	answer, err := r.Join(id, *pc.LocalDescription(), true)
 	check(t, err)
+	tracks := regexp.MustCompile("a=msid:.*").FindAllString(answer.SDP, -1)
+	slices.Sort(tracks)
+	if len(tracks) != 7 || len(slices.Compact(tracks)) != 7 {
+		t.Fatalf("browsers refuse two lines with the same track: %q", tracks)
+	}
 	check(t, pc.SetRemoteDescription(answer))
 	return p
 }

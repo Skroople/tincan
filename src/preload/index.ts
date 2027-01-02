@@ -42,7 +42,7 @@ const bridge = {
 
   video: {
     join: call<string>('video:join'), lines: call<void>('video:lines'), screen: call<void>('video:screen'), leave: call<void>('video:leave'),
-    close: call<void>('video:close'), limit: call<void>('video:limit'), onLimited: listen<{ room: string; limited: boolean }>('video:limited')
+    close: call<void>('video:close'), onLimited: listen<{ room: string; limited: boolean }>('video:limited')
   } as VideoCarrier,
 
   onUpdate: listen<UpdateState>('update'),

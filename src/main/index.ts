@@ -8,7 +8,7 @@ import { rename, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, normalize, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { PlatformInfo, ScreenSource, UpdateState } from '../../shared/app'
+import type { PlatformInfo, ScreenSource, UpdateState, Settings } from '../../shared/app'
 import { closeGroups, handleGroups } from './groups'
 import { cancelCapture, captureHotkey, isWayland, setHotkeys, startHotkeys, stopHotkeys } from './hotkeys'
 import { loadAccount, loadSettings, saveAccount, saveSettings } from './store'
@@ -268,8 +268,12 @@ function handleCalls() {
     os: process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'mac' : 'linux',
     version: app.getVersion(), holdToTalk: !isWayland, screenSound: process.platform !== 'linux'
   }))
-  handle('settings:load', loadSettings)
-  handle('settings:save', saveSettings)
+  handle('settings:load', () => {
+    const settings = loadSettings()
+    video.limit(settings.videoLimit)
+    return settings
+  })
+  handle('settings:save', (settings: Settings) => { video.limit(settings.videoLimit); saveSettings(settings) })
   handle('account:load', loadAccount)
   handle('account:save', saveAccount)
   handle('autostart', autostart)
@@ -291,7 +295,6 @@ function handleCalls() {
   handle('video:screen', (room: string, id: string | null) => video.screen(room, id))
   handle('video:leave', (room: string, id: string) => video.leave(room, id))
   handle('video:close', (room: string) => video.close(room))
-  handle('video:limit', (mbps: number) => video.limit(mbps))
   handle('update:install', () => {
     if (!inCall && !carrying) quitting = true
     installUpdate(inCall || carrying > 0)

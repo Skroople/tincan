@@ -14,7 +14,7 @@ const (
 	settleTime = 3 * time.Second
 	// More than this lost, or this much slower than at best, means that the connection gets more than it carries.
 	lostTooMuch = 0.05
-	slowerBy    = 200 * time.Millisecond
+	slowerBy    = 100 * time.Millisecond
 	bestFor     = 60 * time.Second
 )
 
@@ -24,9 +24,11 @@ type link struct {
 	allow    float64
 	short    bool // something did not fit last time
 	behind   bool
+	lost     float64 // the share that did not arrive when it fell behind
 	settled  time.Time
 	nextStep time.Time
 	lastStep time.Time
+	worked   float64 // what the viewer got before the last step up, 0 when that is no longer known to work
 	wait     time.Duration
 	best     time.Duration // the lowest delay lately
 	bestAt   time.Time
@@ -42,7 +44,7 @@ func (l *link) report(now time.Time, lost float64, delay time.Duration) {
 		l.best, l.bestAt = delay, now
 	}
 	if lost > lostTooMuch || delay > l.best+slowerBy {
-		l.behind = true
+		l.behind, l.lost = true, lost
 	}
 }
 
@@ -50,15 +52,20 @@ func (l *link) report(now time.Time, lost float64, delay time.Duration) {
 func (l *link) allowed(now time.Time, sending int) int {
 	switch behind := l.behind; {
 	case behind && now.After(l.settled):
-		l.allow = max(0.7*min(l.allow, float64(sending)), leastAllowed)
+		// A short burst of loss says little about how much fits, so it halves the guess at most.
+		less := max(0.7*(1-l.lost), 0.5) * min(l.allow, float64(sending))
 		if now.Sub(l.lastStep) < tryTime {
+			if l.worked > 0 {
+				less = min(l.worked, l.allow)
+			}
 			l.wait = min(2*l.wait, longestWait)
 		} else {
 			l.wait = firstWait
 		}
+		l.allow, l.worked = max(less, leastAllowed), 0
 		l.settled, l.nextStep = now.Add(settleTime), now.Add(l.wait)
 	case l.short && now.After(l.nextStep):
-		l.allow *= 1.5
+		l.allow, l.worked = 1.5*l.allow, float64(sending)
 		l.lastStep, l.nextStep = now, now.Add(stepGap)
 	}
 	l.behind = false
@@ -121,6 +128,11 @@ func share(wishes []wish, links map[string]int, limit int) (given, bool) {
 			most, mostInAll := float64(carries), 0.87*float64(limit)
 			if w.had >= to {
 				most, mostInAll = 1.15*most, float64(limit)
+				// A guess that is a little low must not take the last picture away. If it is really too much, the next
+				// guess is lower still.
+				if to == lowLevel {
+					most = 2 * float64(carries)
+				}
 			}
 			switch {
 			case used > most:

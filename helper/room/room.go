@@ -3,6 +3,7 @@ package room
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"sync"
@@ -146,7 +147,7 @@ func (m *member) answer(offer webrtc.SessionDescription) (webrtc.SessionDescript
 		if line >= cameraOut {
 			continue
 		}
-		track, err := webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: mime}, "media", "line")
+		track, err := webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: mime}, fmt.Sprint("track", line), "room")
 		if err != nil {
 			return none, err
 		}
@@ -292,12 +293,12 @@ func (r *Room) plan(passed time.Duration) {
 		for line, o := range m.in {
 			from := r.sourceFor(id, line)
 			if from == nil || !connected {
-				o.show(from, off)
+				o.show(from, off, false)
 				continue
 			}
 			low, high, name := from.rates()
 			if name == off {
-				o.show(from, off)
+				o.show(from, off, false)
 				places[o] = place{o, from, off}
 				continue
 			}
@@ -314,7 +315,8 @@ func (r *Room) plan(passed time.Duration) {
 	result, limited := share(wishes, carries, r.limit)
 	for i, w := range wishes {
 		p := places[w.out]
-		p.out.show(p.from, [...]string{off, p.low, large}[result.levels[i]])
+		full := result.levels[i] < w.had && now.Before(r.people[w.viewer].link.settled)
+		p.out.show(p.from, [...]string{off, p.low, large}[result.levels[i]], full)
 	}
 	for id, m := range r.people {
 		m.link.short, m.sending = result.short[id], result.bits[id]
@@ -401,16 +403,20 @@ func (r *Room) hear(m *member, reports []rtcp.ReceptionReport) {
 		if report.LastSenderReport != 0 {
 			// Both are in parts of 1/65536 s, as RFC 3550 describes.
 			if d := clock32(now) - report.LastSenderReport - report.Delay; d < 1<<31 {
-				h.delay = max(h.delay, time.Duration(d)*time.Second/65536)
+				// A full connection makes every report late. A single late one says nothing.
+				if delay := time.Duration(d) * time.Second / 65536; h.delay == 0 || delay < h.delay {
+					h.delay = delay
+				}
 			}
 		}
-	}
-	if now.Sub(h.since) < time.Second {
-		return
 	}
 	share := 0.0
 	if h.expected > 50 {
 		share = float64(h.lost) / float64(h.expected)
+	}
+	// Every moment that a full connection gets too much makes it worse, because lost packets are sent again.
+	if now.Sub(h.since) < time.Second && share < 4*lostTooMuch {
+		return
 	}
 	m.link.report(now, share, h.delay)
 	h.since, h.expected, h.lost, h.delay = now, 0, 0, 0

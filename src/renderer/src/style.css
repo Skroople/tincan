@@ -137,6 +137,9 @@ input.hue:active::-webkit-slider-thumb { scale: 1.15; }
 .people:not(:has(> :nth-child(2))) { grid-template-rows: minmax(0, 1fr); }
 .people[data-many='true'] { grid-template: none / repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); }
 .people[data-many='true'] .person:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.app[data-layout='screen'] .people[data-many='true'] { grid: minmax(0, 1fr) / auto-flow minmax(0, 1fr); }
+.app[data-layout='screen'] .people[data-many='true'] .person { grid-column: auto; }
+.app[data-layout='screen'] .people[data-many='true'] .label strong { font-size: 15px; }
 .people[data-many='true'] .label { flex-direction: column; align-items: flex-start; gap: 0; padding: 12px 14px; }
 .people[data-many='true'] .label strong { max-width: 100%; font-size: 18px; letter-spacing: 0; }
 .people[data-many='true'] .status { max-width: 100%; min-height: 21px; font-size: 14px; }
@@ -300,6 +303,8 @@ dialog.full button { margin-top: 12px; }
   .app[data-layout='screen'] .people:has(video) { height: 100px; }
   .people[data-many='true'] { height: auto; grid-template: none / repeat(3, minmax(0, 1fr)) !important; grid-auto-rows: 56px; }
   .people[data-many='true'] .person:last-child:nth-child(odd) { grid-column: auto; }
+  .app[data-layout='screen'] .people[data-many='true'] { height: 56px; grid: minmax(0, 1fr) / auto-flow minmax(0, 1fr) !important; }
+  .app[data-layout='screen'] .people[data-many='true']:has(video) { height: 76px; }
   .people[data-many='true'] .label { padding: 7px 12px; align-items: flex-start; }
   .people[data-many='true'] .label strong { font-size: 15px; }
   .people[data-many='true'] .status { font-size: 13px; }

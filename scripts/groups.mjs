@@ -1,13 +1,15 @@
 // Runs real copies of Tincan against a local server and checks that groups work between them.
-// Usage: npm run build, then node scripts/groups.mjs [chat] [file] [host] [voice] [switch] [quit] [six] [old]. Without names it runs all parts.
+// Usage: npm run build, then node scripts/groups.mjs [chat] [file] [host] [voice] [video] [slow] [sizes] [switch] [quit] [six] [old]. Without names it runs all parts.
 // MINUTES=10 makes the part `six` end with a call of that length.
 // OLD=<folder with a build of version 0.4.1> runs the part `old`.
+// SERVER=<port> lets several runs go on at the same time. They use the ports from there on, so leave 100 between them.
 // Set TINCAN_APP to test a packaged program. It must be built with enableNodeCliInspectArguments: true, unlike the released one.
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs'
+import { createSocket } from 'node:dgram'
 import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
+import { cpus, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const NAMES = ['Ada', 'Can', 'Deniz', 'Ece', 'Filiz', 'Gül']
@@ -137,6 +139,130 @@ const LISTEN = `(() => {
   }
 })()`
 
+/** Made-up cameras and screens. Each person has a colour, and a screen is white on its right side. */
+const COLOURS = [[200, 40, 40], [40, 170, 60], [50, 80, 220], [210, 180, 30], [170, 50, 190], [30, 180, 190]]
+const SHARED_TONE = 3000
+const PICTURES = (me) => `(() => {
+  const COLOURS = ${JSON.stringify(COLOURS)}, NAMES = ${JSON.stringify(NAMES)}, me = ${me}
+  const paint = (kind, width, height, fps) => {
+    const canvas = new OffscreenCanvas(width, height), g = canvas.getContext('2d', { alpha: false })
+    const track = new MediaStreamTrackGenerator({ kind: 'video' }), out = track.writable.getWriter(), start = performance.now()
+    const noise = new OffscreenCanvas(256, 256), dots = noise.getContext('2d'), pixels = dots.createImageData(256, 256)
+    for (let i = 0; i < pixels.data.length; i++) pixels.data[i] = i % 4 === 3 ? 255 : Math.random() * 256
+    dots.putImageData(pixels, 0, 0)
+    let n = 0
+    const draw = () => {
+      if (track.readyState === 'ended') return
+      const now = performance.now()
+      n = Math.max(n + 1, Math.floor((now - start) * fps / 1000))
+      g.fillStyle = 'rgb(' + COLOURS[me] + ')'
+      g.fillRect(0, 0, width, height)
+      if (kind === 'screen') { g.fillStyle = '#fff'; g.fillRect(width / 2, 0, width / 2, height) }
+      // The top stays plain, to recognise the picture. The rest moves, so that the encoder has work to do.
+      for (let i = 0; i < 60; i++) {
+        g.fillStyle = 'hsl(' + (i * 47 % 360) + ' 60% ' + (30 + i % 5 * 10) + '%)'
+        g.fillRect((i * 211 + n * (3 + i % 7)) % width, height * (0.3 + (i * 0.137) % 0.6), width / 14, height / 12)
+      }
+      // Needs as many bits as it can get, like a game.
+      if (kind === 'screen') for (let i = 0; i < 2; i++) g.drawImage(noise, (i * 311 + n * 37) % width, height * (0.3 + (i % 4) * 0.15))
+      if (out.desiredSize > 0) out.write(new VideoFrame(canvas, { timestamp: Math.round((now - start) * 1000) })).catch(() => {})
+      setTimeout(draw, Math.max(0, start + (n + 1) * 1000 / fps - performance.now()))
+    }
+    draw()
+    return track
+  }
+  const media = navigator.mediaDevices, real = media.getUserMedia.bind(media)
+  media.getUserMedia = async (c) => {
+    if (!c.video) return real(c)
+    const { mandatory } = c.video
+    return new MediaStream([mandatory ? paint('screen', mandatory.maxWidth, mandatory.maxHeight, 60) : paint('camera', 1280, 720, 30)])
+  }
+  media.getDisplayMedia = async ({ video, audio }) => {
+    const stream = new MediaStream([paint('screen', video.width.max, video.height.max, 30)])
+    if (audio) {
+      const context = new AudioContext(), tone = context.createOscillator(), to = context.createMediaStreamDestination()
+      tone.frequency.value = ${SHARED_TONE}
+      tone.connect(to)
+      tone.start()
+      stream.addTrack(to.stream.getAudioTracks()[0])
+    }
+    return stream
+  }
+  const frames = async (track, ms, each) => {
+    const copy = track.clone(), reader = new MediaStreamTrackProcessor({ track: copy }).readable.getReader()
+    const late = setTimeout(() => void reader.cancel(), ms)
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) break
+      const enough = each(value)
+      value.close()
+      if (enough) break
+    }
+    clearTimeout(late)
+    copy.stop()
+  }
+  const shown = () => [...document.querySelectorAll('.tile')].filter((t) => t.querySelector('video')?.srcObject)
+  /** Whose picture is in each tile, such as "Ada: Ada camera". */
+  window.pictures = async () => (await Promise.all(shown().map(async (tile) => {
+    const name = tile.querySelector('strong')?.textContent ?? tile.querySelector('.caption').textContent.split(' screen')[0] + ' screen'
+    let what = 'nothing'
+    await frames(tile.querySelector('video').srcObject.getVideoTracks()[0], 400, (frame) => {
+      const g = new OffscreenCanvas(32, 18).getContext('2d')
+      g.drawImage(frame, 0, 0, 32, 18)
+      const at = (x) => [...g.getImageData(x, 2, 1, 1).data.slice(0, 3)], [left, right] = [at(4), at(28)]
+      const far = COLOURS.map((c) => c.reduce((sum, v, i) => sum + Math.abs(v - left[i]), 0)), best = far.indexOf(Math.min(...far))
+      what = (far[best] < 90 ? NAMES[best] : 'unknown ' + left) + (right.every((v) => v > 215) ? ' screen' : ' camera')
+      return true
+    })
+    return name + ': ' + what
+  }))).sort().join(', ')
+  /** The size of most frames, frames per second and the longest wait for a frame (ms) of the large picture, or of this person's tile, as they arrive. */
+  window.arrives = async (ms, name) => {
+    const tile = shown().find((t) => (name ? t.querySelector('strong')?.textContent === name : t.classList.contains('stage')))
+    if (!tile) return null
+    let n = 0, still = 0, last = performance.now()
+    const sizes = {}
+    const note = () => { const now = performance.now(); still = Math.max(still, now - last); last = now }
+    await frames(tile.querySelector('video').srcObject.getVideoTracks()[0], ms, (f) => { n++; sizes[f.displayHeight] = (sizes[f.displayHeight] ?? 0) + 1; note(); return false })
+    note()
+    return { height: Number(Object.keys(sizes).sort((a, b) => sizes[b] - sizes[a])[0]), fps: Math.round(n * 1000 / ms), still: Math.round(still) }
+  }
+  /** Sends this person's video through a program that carries only so much. */
+  const Real = RTCPeerConnection
+  window.RTCPeerConnection = class extends Real {
+    get localDescription() {
+      const d = super.localDescription
+      return window.detour && d && /m=video/.test(d.sdp) ? { type: d.type, sdp: d.sdp.replace(/a=candidate.*\\r\\n/g, '') } : d
+    }
+    async setRemoteDescription(d) {
+      if (!window.detour || !/m=video/.test(d.sdp)) return super.setRemoteDescription(d)
+      window.detourTo = d.sdp.match(/a=candidate:\\S+ 1 udp \\d+ (\\d+\\.\\d+\\.\\d+\\.\\d+) (\\d+) typ host/).slice(1)
+      while (!window.detourPort) await new Promise((r) => setTimeout(r, 10))
+      let first = true
+      const sdp = d.sdp.replace(/a=candidate.*\\r\\n/g, () => { const line = first ? 'a=candidate:1 1 udp 2130706431 ' + window.detourTo[0] + ' ' + window.detourPort + ' typ host\\r\\n' : ''; first = false; return line })
+      return super.setRemoteDescription({ type: d.type, sdp })
+    }
+  }
+})()`
+/** Passes a person's video on, but no more than this much. What waits longer than 300 ms is lost, like in a slow router. */
+async function slowRoad(person, mbps) {
+  await person.until('window.detourTo')
+  const [address, to] = await person.run('window.detourTo'), near = createSocket('udp4'), out = createSocket('udp4')
+  await Promise.all([new Promise((r) => near.bind(0, '0.0.0.0', r)), new Promise((r) => out.bind(0, '0.0.0.0', r))])
+  const road = { mbps, lost: 0, bytes: 0, close: () => { near.close(); out.close() } }
+  let client, free = 0
+  near.on('message', (data, from) => { client = from; out.send(data, Number(to), address) })
+  out.on('message', (data) => {
+    const now = performance.now()
+    if (free - now > 300) return void road.lost++
+    road.bytes += data.length
+    free = Math.max(free, now) + data.length * 8 / (road.mbps * 1000)
+    setTimeout(() => { try { near.send(data, client.port, client.address) } catch { /* closed */ } }, free - now)
+  })
+  await person.run(`window.detourPort = ${near.address().port}`)
+  return road
+}
+
 class Person {
   constructor(name, port, folder = '.') { Object.assign(this, { name, port, folder, profile: `groups${process.pid}x${port}` }) }
 
@@ -151,8 +277,9 @@ class Person {
     this.main = await connect(this.port + 50)
     profiles.push(await this.main.run(`process.mainModule.require('electron').app.getPath('userData')`))
     await this.send('Page.enable')
-    await this.send('Page.addScriptToEvaluateOnNewDocument', { source: LISTEN })
+    await this.send('Page.addScriptToEvaluateOnNewDocument', { source: LISTEN + ';' + PICTURES(NAMES.indexOf(this.name)) })
     // Noise suppression removes a steady tone.
+    await this.until('!!window.tincan')
     await this.run(`tincan.loadSettings().then((s) => tincan.saveSettings({ ...s, noiseSuppression: false }))`)
     await this.send('Page.reload')
     await this.until(`!!window.hearing`)
@@ -219,6 +346,14 @@ class Person {
     await this.sees('Join this group?')
     await this.click('Join')
   }
+  async share(height, fps) {
+    await this.click('Share screen')
+    const pick = (text) => this.run(`[...document.querySelectorAll('dialog label')].find((l) => l.textContent.trim() === '${text}').querySelector('input').click()`)
+    await this.until(`!!document.querySelector('.sources input:checked')`, 10000, 'a screen to share')
+    await pick(`${height}p`)
+    await pick(`${fps} fps`)
+    await this.click('Share')
+  }
   /** Waits until exactly these people are heard. */
   async hears(others, ms = 2000) {
     const wanted = others.map((p) => toneOf(p.name)).sort((a, b) => a - b).join(), tones = NAMES.map(toneOf)
@@ -239,7 +374,7 @@ class Person {
   }
 }
 
-const SERVER = 8890
+const SERVER = Number(process.env.SERVER ?? 8890)
 async function server() {
   const child = spawn(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'dev', '-c', 'server/wrangler.jsonc', '--port', String(SERVER),
     '--persist-to', mkdtempSync(join(temp, 'server-')), '--var', 'SETUP_KEY:test'], { stdio: 'ignore' })
@@ -250,7 +385,7 @@ async function server() {
   }
   throw new Error('the local server did not start')
 }
-let port = 9700
+let port = SERVER + 810
 async function people(count, folders = []) {
   const all = NAMES.slice(0, count).map((name, i) => new Person(name, port++, folders[i]))
   await Promise.all(all.map((p) => p.open()))
@@ -265,6 +400,19 @@ function pause(pid, on) {
     exit $t::${on ? 'NtSuspendProcess' : 'NtResumeProcess'}((Get-Process -Id ${pid}).Handle)`
   execFileSync('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { stdio: 'ignore' })
 }
+/** Waits until each of them sees exactly these cameras, and this person's screen. */
+const shows = (all, cameras, screen, ms) => Promise.all(all.map(async (p) => {
+  const wanted = [...cameras.map((o) => `${o.name}: ${o.name} camera`), ...(screen && screen !== p ? [`${screen.name}'s screen: ${screen.name} screen`] : [])].sort().join(', ')
+  let seen
+  for (const end = Date.now() + ms; Date.now() < end; await wait(50)) if ((seen = await p.run('pictures()')) === wanted) return
+  throw new Error(`${p.name} sees ${seen || 'nothing'} instead of ${wanted || 'nothing'}`)
+}))
+const ask = (script) => execFileSync('powershell', ['-NoProfile', '-Command', script], { encoding: 'utf8' }).trim()
+/** The id of a program that another one started, or 0. */
+const child = (parent, name) => Number(windows
+  ? ask(`(Get-CimInstance Win32_Process -Filter "ParentProcessId=${parent} and Name like '${name}%'").ProcessId`)
+  : execFileSync('sh', ['-c', `pgrep -P ${parent} ${name} || true`], { encoding: 'utf8' }).trim())
+const cpuSeconds = (pid) => Number(ask(`(Get-Process -Id ${pid}).TotalProcessorTime.TotalSeconds.ToString([cultureinfo]::InvariantCulture)`))
 const everyone = (all, text, ms) => Promise.all(all.map((p) => p.sees(text, ms)))
 
 const parts = {
@@ -430,6 +578,118 @@ const parts = {
     await timed('the host leaves and the others go on', () => Promise.all([can.hears([deniz]), deniz.hears([can]), ada.sees('Can and Deniz are in a call')]))
     await ada.click('Join call')
     await timed('the host is back in the call', () => Promise.all([ada.hears([can, deniz], 4000), can.hears([ada, deniz], 4000)]))
+  },
+
+  /** Six people with cameras, and one of them shares a screen. */
+  async video() {
+    const all = await people(6), [ada, can, deniz, ece, filiz, gul] = all
+    const code = await ada.startGroup('Pictures')
+    await Promise.all(all.slice(1).map((p) => p.join(code)))
+    for (const p of all) await p.until(`document.querySelectorAll('.person').length === 6`, 30000, 'six people')
+    await ada.click('Start call')
+    for (const p of all.slice(1)) await p.click('Join call')
+    await Promise.all(all.map((p) => p.hears(all.filter((o) => o !== p), 5000)))
+    const before0 = await ada.run('everyone().length')
+    check(before0 === 10, `no video connection before somebody uses it (${before0} connections)`)
+
+    await timed('the first camera reaches everyone', async () => { await can.click('Turn camera on'); await shows(all, [can], null, 3000) })
+    await timed('everyone sees every camera under the right name', async () => {
+      for (const p of all) if (p !== can) await p.click('Turn camera on')
+      await shows(all, all, null, 5000)
+    })
+    const camera = await deniz.run(`arrives(3000, 'Can')`)
+    check(camera.height === 360 && camera.fps >= 25, `with six cameras each one is small: ${camera.height}p, ${camera.fps} fps`)
+    await timed('a shared screen reaches everyone', async () => { await can.share(1080, 60); await shows(all, all, can, 3000) })
+    await timed('its sound too', () => Promise.all(all.filter((p) => p !== can).map((p) =>
+      p.until(`hearing(300, [${SHARED_TONE}]).then((h) => h === '${SHARED_TONE}')`, 4000, 'the shared sound'))))
+    await ece.until(`[...document.querySelectorAll('button')].some((b) => b.disabled && b.ariaLabel === 'Can is sharing')`, 3000, 'who shares')
+    await timed('everyone still hears everyone', () => Promise.all(all.map((p) => p.hears(all.filter((o) => o !== p), 3000))))
+    await timed('the screen arrives large', () => deniz.until(`arrives(1000).then((s) => s.height === 1080 && s.fps >= 45)`, 15000, '1080p'))
+
+    const pid = child(ada.app.pid, 'tincan-video'), voices = await Promise.all(all.map((p) => p.run('madeUp()')))
+    const before = cpuSeconds(pid), at = Date.now()
+    await wait(8000)
+    const load = (cpuSeconds(pid) - before) / ((Date.now() - at) / 1000) / cpus().length * 100
+    check(load < 5, `the video program uses ${load.toFixed(1)}% of the processor`)
+    const lost = (await Promise.all(all.map((p) => p.run('madeUp()')))).map(([made, sum], i) => (made - voices[i][0]) / (sum - voices[i][1]) * 100)
+    check(Math.max(...lost) < 1, `at most ${Math.max(...lost).toFixed(2)}% of a voice was lost`)
+
+    await timed('cameras go off and on without mixing people up', async () => {
+      for (let i = 0; i < 4; i++) for (const p of [deniz, ece]) { await p.click('Turn camera off'); await p.click('Turn camera on') }
+      await deniz.click('Turn camera off')
+      await shows(all, all.filter((p) => p !== deniz), can, 4000)
+    })
+    await timed('video comes back after its program was killed', async () => {
+      process.kill(pid)
+      await ece.until(`!document.querySelector('.stage')`, 25000, 'the end of the screen')
+      await shows(all, all.filter((p) => p !== deniz), can, 20000)
+    })
+    await timed('the next person can share when the first one stops', async () => {
+      await can.click('Stop sharing')
+      await filiz.share(720, 30)
+      await shows(all, all.filter((p) => p !== deniz), filiz, 5000)
+    })
+    await timed('the picture of someone who quits goes away', async () => {
+      stop(filiz.app)
+      const rest = all.filter((p) => p !== filiz)
+      await shows(rest, rest.filter((p) => p !== deniz), null, 15000)
+    })
+    await ada.click('Leave')
+    const rest = [can, deniz, ece, gul]
+    await timed('the host leaves the call and video goes on', () => shows(rest, [can, ece, gul], null, 3000))
+    for (const p of rest) await p.click('Leave')
+    await timed('the video program ends with the call', async () => {
+      for (let i = 0; child(ada.app.pid, 'tincan-video'); i++) { if (i > 10) throw new Error('still running'); await wait(200) }
+    })
+  },
+
+  /** One viewer's internet is slow. */
+  async slow() {
+    const all = await people(4), [ada, can, deniz, ece] = all
+    const code = await ada.startGroup('Slow')
+    await Promise.all(all.slice(1).map((p) => p.join(code)))
+    for (const p of all) await p.until(`document.querySelectorAll('.person').length === 4`, 30000, 'four people')
+    await ada.click('Start call')
+    for (const p of all.slice(1)) await p.click('Join call')
+    await Promise.all(all.map((p) => p.hears(all.filter((o) => o !== p), 5000)))
+    await deniz.run('window.detour = true')
+    await can.share(1080, 60)
+    const road = await slowRoad(deniz, 4)
+    try {
+      await shows([ada, ece, deniz], [], can, 8000)
+      await ece.until(`arrives(1000).then((s) => s.height === 1080 && s.fps >= 45)`, 15000, '1080p')
+      await deniz.until(`arrives(1000).then((s) => s?.height === 720)`, 30000, 'the small size')
+      const { bytes, lost } = road
+      const [slow, fast] = await Promise.all([deniz.run('arrives(20000)'), ece.run('arrives(20000)')])
+      console.log(`     ${((road.bytes - bytes) / 2.5e6).toFixed(1)} Mbps reached the slow viewer, ${road.lost - lost} packets were lost on the way`)
+      check(slow.height === 720 && slow.fps >= 20, `4 Mbps get the small size: ${slow.height}p, ${slow.fps} fps`)
+      check(slow.still < 1500, `its picture never stands still for long: ${slow.still} ms at most`)
+      check(fast.height === 1080 && fast.fps >= 50, `the others keep the large one: ${fast.height}p, ${fast.fps} fps`)
+      check(await deniz.hears([ada, can, ece], 3000).then(() => true, () => false), 'the slow viewer hears everyone')
+      road.mbps = 100
+      await timed('a faster connection brings the large size', () => deniz.until(`arrives(1000).then((s) => s?.height === 1080)`, 75000, '1080p'))
+    } finally { road.close() }
+  },
+
+  /** Every quality, as it arrives at a guest. */
+  async sizes() {
+    const [ada, can] = await people(2)
+    await can.join(await ada.startGroup('Sizes'))
+    for (const p of [ada, can]) await p.until(`document.querySelectorAll('.person').length === 2`, 30000, 'two people')
+    await ada.click('Start call')
+    await can.click('Join call')
+    await can.hears([ada], 5000)
+    for (const height of [480, 720, 1080, 1440, 2160]) for (const fps of [30, 60]) {
+      await ada.share(height, fps)
+      let got
+      for (const end = Date.now() + 12000; Date.now() < end;) {
+        got = await can.run('arrives(1500)')
+        if (got?.height === height && got.fps >= fps * 0.9) break
+      }
+      check(got?.height === height && got.fps >= fps * 0.8, `${height}p at ${fps} fps arrives as ${got?.height}p at ${got?.fps} fps`)
+      await ada.click('Stop sharing')
+      await can.until(`!document.querySelector('.stage')`, 4000, 'the end of the screen')
+    }
   },
 
   /** Can has a two-person chat with Deniz and a group with Ada, and is only ever in one call. */

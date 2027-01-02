@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { ringWins, screenLimits, stereoScreenSound } from '../src/renderer/src/lib/call'
+import { ringWins, screenLimits, stereoSound } from '../src/renderer/src/lib/call'
 import { SCREEN_HEIGHTS } from '../shared/app'
 
 test('when both call at once, exactly one call goes through', () => {
@@ -32,7 +32,7 @@ test('relayed screen sharing is capped at 1080p', () => {
 test('only the shared sound line becomes stereo, once', () => {
   const audio = 'm=audio 9\r\na=fmtp:111 minptime=10;useinbandfec=1\r\n'
   const sdp = `v=0\r\n${audio}m=video 9\r\nm=video 9\r\n${audio}m=application 9\r\n`
-  const out = stereoScreenSound(stereoScreenSound(sdp))
+  const out = stereoSound(stereoSound(sdp, 3), 3)
   expect(out.match(/sprop-stereo=1/g)).toHaveLength(1)
   expect(out.lastIndexOf('m=audio')).toBeLessThan(out.indexOf('sprop-stereo'))
 })

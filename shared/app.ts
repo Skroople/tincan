@@ -35,6 +35,8 @@ export interface Settings {
   hotkeys: Hotkeys
   notifications: boolean
   screen: ScreenChoice
+  /** The most that video in groups on this PC may upload, in Mbps. 0 for no limit. */
+  videoLimit: number
 }
 export const SCREEN_HEIGHTS = [480, 720, 1080, 1440, 2160] as const
 export interface ScreenChoice { height: (typeof SCREEN_HEIGHTS)[number]; fps: 30 | 60; sound: boolean }
@@ -42,7 +44,7 @@ export interface ScreenChoice { height: (typeof SCREEN_HEIGHTS)[number]; fps: 30
 export const DEFAULT_SETTINGS: Settings = {
   name: '', hue: null, micId: 'default', speakerId: 'default', cameraId: '', inputVolume: 1, outputVolume: 1, sharedVolume: 1, effectsVolume: 0.5,
   noiseSuppression: true, micMode: 'voice', threshold: -50, hotkeys: { talk: null, mute: null, deafen: null },
-  notifications: true, screen: { height: 1080, fps: 60, sound: true }
+  notifications: true, screen: { height: 1080, fps: 60, sound: true }, videoLimit: 0
 }
 
 /** What this device needs to open the conversation. Stored encrypted by the system. */
@@ -59,8 +61,7 @@ export interface VideoCarrier {
   screen(room: string, id: string | null): Promise<void>
   leave(room: string, id: string): Promise<void>
   close(room: string): Promise<void>
-  /** The most that all video together may upload. 0 for no limit. */
-  limit(mbps: number): Promise<void>
+  /** The limit from the settings starts or stops lowering the quality. */
   onLimited(run: (e: { room: string; limited: boolean }) => void): () => void
 }
 

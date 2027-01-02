@@ -36,16 +36,18 @@ export const ringWins = (me: MemberId, phase: Phase): 'answer' | 'ignore' | 'rin
 /** Mbps at 30 and at 60 fps. */
 const SCREEN_MBPS = { 480: [1.5, 2.5], 720: [4, 6], 1080: [8, 12], 1440: [14, 20], 2160: [25, 40] } as const
 
+/** What sharing with this choice sends, in Mbps. */
+export const screenMbps = ({ height, fps }: ScreenChoice) => SCREEN_MBPS[height][fps === 60 ? 1 : 0]
+
 export function screenLimits(choice: ScreenChoice, relayed: boolean) {
   const height = relayed && choice.height > 1080 ? 1080 : choice.height
-  const bitrate = SCREEN_MBPS[height][choice.fps === 60 ? 1 : 0]
-  return { scale: choice.height / height, maxBitrate: bitrate * MBPS, maxFramerate: choice.fps }
+  return { scale: choice.height / height, maxBitrate: screenMbps({ ...choice, height }) * MBPS, maxFramerate: choice.fps }
 }
 
 /** Full-quality stereo for shared sound. Opus is mono and low bitrate unless the SDP asks for more. */
-export function stereoScreenSound(sdp: string) {
+export function stereoSound(sdp: string, line: number) {
   const sections = sdp.split(/(?=^m=)/m)
-  const at = SCREEN_SOUND + 1 // the part before the first m= line comes first
+  const at = line + 1 // the part before the first m= line comes first
   if (sections[at]?.startsWith('m=audio')) {
     sections[at] = sections[at].replace(/(a=fmtp:\d+ minptime=[^\r\n]*)/, (line) =>
       line.includes('stereo=1') ? line : `${line};stereo=1;sprop-stereo=1;maxaveragebitrate=192000`)
@@ -196,7 +198,7 @@ export class Call {
       if (pc.signalingState === 'have-local-offer') await pc.setLocalDescription({ type: 'rollback' })
     }
     const offer = await pc.createOffer({ iceRestart: restart })
-    const sdp = { type: 'offer' as const, sdp: stereoScreenSound(offer.sdp!) }
+    const sdp = { type: 'offer' as const, sdp: stereoSound(offer.sdp!, SCREEN_SOUND) }
     await pc.setLocalDescription(sdp)
     this.signal({ k: 'sdp', call: this.id, sdp })
   }
@@ -209,7 +211,7 @@ export class Call {
       await pc.setRemoteDescription(remote)
       await this.prepareSenders()
       const answer = await pc.createAnswer()
-      const sdp = { type: 'answer' as const, sdp: stereoScreenSound(answer.sdp!) }
+      const sdp = { type: 'answer' as const, sdp: stereoSound(answer.sdp!, SCREEN_SOUND) }
       await pc.setLocalDescription(sdp)
       this.signal({ k: 'sdp', call: this.id, sdp })
     } else if (this.pc?.signalingState === 'have-local-offer') {
